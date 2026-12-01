@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Any
 
 WEEKS = 8
-PAD = 2  # columns between the ends of the rules and the contents
 DISCORD_LIMIT = 2000  # characters Discord accepts in one message
 # Discord turns away urllib's default User-Agent, so name ourselves.
 USER_AGENT = "greenearth-posthog-report/1.0"
@@ -52,15 +51,15 @@ COUNTS = {
     "Replies": "countIf(event = 'interactionReply')",
     "Show more": "countIf(event = 'requestMore')",
     "Show less": "countIf(event = 'requestLess')",
-    "Setting changes": "countIf(event = 'feedControlChanged')",
-    "Settings users": "count(distinct if(event = 'feedControlChanged', person_id, null))",
+    "Setting edits": "countIf(event = 'feedControlChanged')",
+    "Setting users": "count(distinct if(event = 'feedControlChanged', person_id, null))",
 }
 # PostHog swaps this for the project's "internal and test users" filter, which leaves the team out.
 TEAM_OUT = "{filters}"
 LAST_WEEKS = "{0} >= toStartOfWeek(now(), 1) - INTERVAL {1} WEEK AND {0} < toStartOfWeek(now(), 1)"
 # name -> HogQL returning (week, value); these need more than one pass over the events
 QUERIES = {
-    "Daily active (avg)": f"""
+    "Daily active": f"""
 SELECT toStartOfWeek(day, 1) AS week, round(sum(people) / 7)
 FROM (SELECT toDate(timestamp) AS day, count(distinct person_id) AS people
       FROM events WHERE {SEEN} AND {LAST_WEEKS.format("timestamp", WEEKS)} AND {TEAM_OUT}
@@ -77,7 +76,7 @@ TITLE = "MySky · Weekly"
 # the rows, in the order printed
 METRICS = [
     "Weekly active",
-    "Daily active (avg)",
+    "Daily active",
     "New users",
     "Feed loads",
     "Feed users",
@@ -88,8 +87,8 @@ METRICS = [
     "Replies",
     "Show more",
     "Show less",
-    "Setting changes",
-    "Settings users",
+    "Setting edits",
+    "Setting users",
 ]
 FALL_IS_GOOD = {"Show less"}
 SMALL = 10  # a change under this many percent gets no colour
@@ -162,6 +161,16 @@ def change(new: int, old: int) -> str:
     return "·" if not old else f"{100 * (new - old) / old:+.0f}%"
 
 
+def count(n: int) -> str:
+    """The number as it is under 10,000; from there up three digits and a unit ('25.3k', '298k',
+    '1.29M'), so no count is wider than five columns."""
+    if n < 10_000:
+        return f"{n:,}"
+    unit, value = ("k", n / 1e3) if n < 999_500 else ("M", n / 1e6)
+    decimals = 2 if value < 9.995 else 1 if value < 99.95 else 0
+    return f"{value:.{decimals}f}{unit}"
+
+
 def bars(values: list[int]) -> str:
     """One bar per value, each as tall as its share of the highest one."""
     top = max(values)
@@ -175,11 +184,6 @@ def paint(text: str, colour: int | None) -> str:
     return f"\x1b[{colour}m{text}\x1b[0m" if colour else text
 
 
-def shown(text: str) -> int:
-    """How many columns the text takes once its colour escapes are left out."""
-    return len(ESCAPE.sub("", text))
-
-
 def verdict(new: int, old: int, rise_is_good: bool) -> int | None:
     """Green for a change in the good direction, yellow for the other, nothing when small."""
     if not old or abs(round(100 * (new - old) / old)) < SMALL:
@@ -189,13 +193,13 @@ def verdict(new: int, old: int, rise_is_good: bool) -> int | None:
 
 def table(rows: list[Week], color: bool = False) -> list[str]:
     """A header and one line per metric, with a blank line between rows so the bars of two
-    rows never touch."""
-    grid = [["", f"{WEEKS} Weeks", rows[-1][0], "vs Prev"]]
+    rows never touch. Kept narrow: a phone wraps a Discord code block past about 36 columns."""
+    grid = [["", f"{WEEKS} Weeks", rows[-1][0], "Chg"]]
     colours: list[list[int | None]] = [[None] * 4]
     for name in METRICS:
         series = [vals[name] for _, vals in rows]
         new, old = series[-1], series[-2] if len(series) > 1 else 0
-        grid.append([name, bars(series), f"{new:,}", change(new, old)])
+        grid.append([name, bars(series), count(new), change(new, old)])
         colours.append([None, CYAN, None, verdict(new, old, name not in FALL_IS_GOOD)])
     widths = [max(len(r[i]) for r in grid) for i in range(len(grid[0]))]
     out = []
@@ -206,32 +210,29 @@ def table(rows: list[Week], color: bool = False) -> list[str]:
         ]
         if color:
             padded = [paint(c, t) for c, t in zip(padded, tints, strict=True)]
-        out += ["  ".join(padded), ""]
+        out += [" ".join(padded), ""]
     return out[:-1]
 
 
-def frame(title: str, lines: list[str]) -> str:
-    """The lines between a top rule carrying the title and a bottom rule; no sides, so a
-    blank line costs nothing against Discord's limit."""
-    width = max(len(title) + 2, *(shown(x) for x in lines)) + 2 * PAD
-    top = "╭─ " + title + " " + "─" * (width - len(title) - 3) + "╮"
-    body = [" " * (PAD + 1) + x if x else "" for x in ["", *lines, ""]]
-    return "\n".join([top, *body, "╰" + "─" * width + "╯"])
+def notes(rows: list[Week]) -> list[str]:
+    """The lines under the table."""
+    return [NOTE, LAST_BAR.format(rows[-1][0])]
 
 
-def report(rows: list[Week], color: bool = False) -> str:
-    """The framed table with the notes under them, plain for a terminal or coloured for Discord."""
-    notes = [NOTE, LAST_BAR.format(rows[-1][0])]
-    return "\n".join([frame(TITLE, table(rows, color)), *(" " * (PAD + 1) + x for x in notes)])
+def report(rows: list[Week]) -> str:
+    """The title, the table and the notes, plain for a terminal."""
+    return "\n".join([TITLE, "", *table(rows), "", *notes(rows)])
 
 
 def message(rows: list[Week], e: dict[str, str]) -> str:
     """The Discord message: the table in an `ansi` code block, which keeps it monospace."""
-    # The links go outside the block so they are clickable; <> stops Discord previewing them.
+    # Everything but the table goes outside the block: there the notes wrap on a narrow screen
+    # and the links are clickable; <> stops Discord previewing them.
     host = e.get("POSTHOG_HOST", "https://us.posthog.com").rstrip("/")
     dashboard = f"{host}/project/{e['POSTHOG_PROJECT_ID']}/dashboard/{DASHBOARD}"
     links = f"[Row definitions (README)](<{README}>) · [More detail (PostHog)](<{dashboard}>)"
-    return f"```ansi\n{report(rows, color=True)}\n```\n{links}"
+    block = "\n".join(table(rows, color=True))
+    return "\n".join([f"**{TITLE}**", f"```ansi\n{block}\n```", *notes(rows), links])
 
 
 def main():
