@@ -107,9 +107,7 @@ ES_RETRY_STATUS = frozenset({502, 503, 504, 429})
 TID_ALPHABET = "234567abcdefghijklmnopqrstuvwxyz"
 # The team's accounts, shared with the api, which sends is_internal to PostHog
 # from the same file. Read from the api checkout next to this one.
-DEV_USERS_FILE = (
-    Path(__file__).resolve().parents[3] / "api" / "src" / "app" / "internal_users.json"
-)
+DEV_USERS_FILE = Path(__file__).resolve().parents[3] / "api" / "src" / "app" / "internal_users.json"
 RESOLVE_HANDLE_URL = "https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle"
 
 
