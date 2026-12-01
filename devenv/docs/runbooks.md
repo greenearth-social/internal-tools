@@ -12,7 +12,7 @@ need replacing.
 | Index mappings changed in `ingex` | Publish a new fixture (generated against the new mappings) |
 | New models trained and blessed for serving | Publish a new model bundle, bump `MODELS_TAG` |
 | Content encoder or embedding dims changed | Publish **both** — model/fixture compatibility is checked and enforced |
-| Someone joined the team, or their account is missing from `fixtures/dev_users.json` | Add them, then publish a new fixture |
+| Someone joined the team, or their account is missing from `api/src/app/internal_users.json` | Add them there (an api PR), then publish a new fixture |
 
 A seeded environment never *requires* a fresh fixture — seeding rebases
 timestamps so any fixture stays usable indefinitely. Replace the published
@@ -64,7 +64,7 @@ prod Elasticsearch access via kubectl (internal engineers only).
    `fixtures/data.staging` and requires score coverage during verification.
 
    Watch the dev-user lines near the end: the run reports how many of the
-   accounts in `fixtures/dev_users.json` contributed likes, and warns about
+   accounts in `api/src/app/internal_users.json` contributed likes, and warns about
    any that contributed none. Those accounts will get an empty, unpersonalized
    feed when their owner signs into a devenv frontend as themselves, which is
    the thing this list exists to prevent. Widening

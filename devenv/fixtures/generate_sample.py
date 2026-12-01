@@ -27,7 +27,8 @@ Two source modes:
       pulled into the sample, so likes never point at missing posts;
     - named dev personas: the densest likers, recorded in the manifest so
       feed requests have stable, interesting identities;
-    - the dev team's own accounts (fixtures/dev_users.json), pulled in over a
+    - the team's own accounts (api/src/app/internal_users.json in the sibling
+      api checkout, the one list of team accounts), pulled in over a
       longer lookback than the sample window, so signing into a devenv
       frontend as yourself gives a personalized feed instead of an empty one;
     - only posts with MiniLM embeddings (post_similarity / two_tower need
@@ -104,7 +105,11 @@ ES_MAX_ATTEMPTS = 6
 ES_BACKOFF_CAP = 30
 ES_RETRY_STATUS = frozenset({502, 503, 504, 429})
 TID_ALPHABET = "234567abcdefghijklmnopqrstuvwxyz"
-DEV_USERS_FILE = Path(__file__).parent / "dev_users.json"
+# The team's accounts, shared with the api, which sends is_internal to PostHog
+# from the same file. Read from the api checkout next to this one.
+DEV_USERS_FILE = (
+    Path(__file__).resolve().parents[3] / "api" / "src" / "app" / "internal_users.json"
+)
 RESOLVE_HANDLE_URL = "https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle"
 
 
@@ -162,7 +167,7 @@ def resolve_handle(handle: str) -> str:
     except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as e:
         sys.exit(
             f"FATAL: could not resolve dev-team handle {handle}: {e}\n"
-            f"       Fix or remove the entry in {DEV_USERS_FILE.name}, or pass --no-dev-users."
+            f"       Fix or remove the entry in {DEV_USERS_FILE}, or pass --no-dev-users."
         )
 
 
@@ -177,7 +182,10 @@ def load_dev_users(path: Path) -> list[dict]:
     try:
         doc = json.loads(path.read_text())
     except FileNotFoundError:
-        sys.exit(f"FATAL: dev user list {path} not found (pass --no-dev-users to skip it)")
+        sys.exit(
+            f"FATAL: team account list {path} not found. It lives in the api repo: check out "
+            f"api next to internal-tools, pass --dev-users PATH, or pass --no-dev-users."
+        )
     except json.JSONDecodeError as e:
         sys.exit(f"FATAL: dev user list {path} is not valid JSON: {e}")
 
@@ -906,7 +914,8 @@ def main() -> None:
     parser.add_argument(
         "--dev-users",
         default=str(DEV_USERS_FILE),
-        help=f"dev-team account list to mix in (default: {DEV_USERS_FILE.name})",
+        help="team account list to mix in (default: the sibling api checkout's "
+        "src/app/internal_users.json)",
     )
     parser.add_argument(
         "--no-dev-users",
