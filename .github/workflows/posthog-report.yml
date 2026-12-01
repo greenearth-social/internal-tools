@@ -2,13 +2,25 @@ name: PostHog weekly report
 
 on:
   schedule:
-    # Mondays 15:23 UTC: 7:23am Pacific in winter, 8:23am in summer (cron does not follow clock changes).
-    # Off the hour on purpose: GitHub can skip runs scheduled for the top of the hour.
-    - cron: "23 15 * * 1"
+    # Every half hour through Monday, Pacific time, starting just after midnight. GitHub starts
+    # scheduled runs late (10 hours late on 2026-11-23) and can drop them, so one attempt is not
+    # enough: the first attempt that gets through posts, and the rest see its marker and stop.
+    # Cron is UTC and does not follow clock changes: Monday 08:07 UTC is 00:07 Pacific in winter
+    # and 01:07 in summer. Never start before 08:00 UTC, which in winter is still Sunday Pacific,
+    # when the week being reported has not ended.
+    - cron: "7,37 8-23 * * 1"
+    - cron: "7,37 0-7 * * 2"
+  # A manual run always posts, whether or not this week's report has gone out.
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read # to list the markers
+
+# One attempt at a time, so two cannot both find no marker and both post.
+concurrency:
+  group: posthog-report
+  cancel-in-progress: false
 
 jobs:
   post:
@@ -16,18 +28,48 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+    # The marker is an artifact named for the week, in the timezone the report's weeks use.
+    - name: Check whether this week's report has been posted
+      id: week
+      run: |
+        marker="posthog-report-posted-$(TZ=America/Los_Angeles date +%G-W%V)"
+        posted=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$marker" --jq .total_count)
+        echo "$marker: $posted found"
+        echo "marker=$marker" >> "$GITHUB_OUTPUT"
+        if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$posted" -gt 0 ]; then
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+        fi
+      env:
+        GH_TOKEN: ${{ github.token }}
+
     - name: Checkout code
+      if: steps.week.outputs.skip != 'true'
       uses: actions/checkout@v7
 
     - name: Set up Python
+      if: steps.week.outputs.skip != 'true'
       uses: actions/setup-python@v6
       with:
         python-version: '3.13'
 
     # Post only: this repository's Action logs are public, so never print the report here.
     - name: Post the report
+      if: steps.week.outputs.skip != 'true'
       run: python posthog-report/report.py --post
       env:
         POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
         POSTHOG_PROJECT_ID: ${{ secrets.POSTHOG_PROJECT_ID }}
         DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+
+    # Artifacts are public here too, so the marker holds nothing but its own name.
+    - name: Mark this week as posted
+      if: steps.week.outputs.skip != 'true'
+      run: echo "${{ steps.week.outputs.marker }}" > posted.txt
+
+    - name: Upload the marker
+      if: steps.week.outputs.skip != 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.week.outputs.marker }}
+        path: posted.txt
+        retention-days: 14
