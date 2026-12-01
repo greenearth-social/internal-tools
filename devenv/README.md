@@ -311,15 +311,18 @@ during the captured window, which is never us — so signing into the frontend
 as *yourself* (real Bluesky auth, via `devctl tunnel`) used to land on a user
 the fixture had never heard of, and the feed came back empty.
 
-`fixtures/dev_users.json` is the checked-in list of the team's own accounts.
+The team's own accounts are listed in the api repo, in
+`api/src/app/internal_users.json`. It is the one list of team accounts: the api
+also uses it to target feature flags at the team. The generator reads it from
+the api checkout next to internal-tools.
 Generation pulls each one's real like history into the sample, over a 30-day
 lookback rather than the 48-hour sample window, because ordinary accounts
 don't like enough in two days to feed the user tower. The manifest's
 `dev_users` block records how many likes each account contributed, so
 "my feed is empty" has an answer you can look up.
 
-To add someone, append `{"handle": "...", "owner": "..."}` — the generator
-resolves the DID and prints it to paste back in — and regenerate the fixture.
+To add someone, add an entry with their DID to that file in an api PR (its note
+says how to resolve a handle), then regenerate the fixture.
 Accounts with no likes in the lookback get a warning at generation time; the
 fix for those is to go like some posts, not to change the generator.
 `--no-dev-users` opts out entirely.

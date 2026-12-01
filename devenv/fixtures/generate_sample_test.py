@@ -459,6 +459,10 @@ def test_empty_dev_user_list_fails_rather_than_silently_skipping(tmp_path):
         gs.load_dev_users(_dev_users_file(tmp_path, []))
 
 
+@pytest.mark.skipif(
+    not gs.DEV_USERS_FILE.exists(),
+    reason="no api checkout next to internal-tools (CI); the api validates its own list",
+)
 def test_the_checked_in_dev_user_list_is_usable():
     users = gs.load_dev_users(gs.DEV_USERS_FILE)
 
@@ -760,3 +764,18 @@ def test_source_modes_generate_matching_da_scores_with_custom_seed(tmp_path, mon
     manifest = json.loads((output / "manifest.json").read_text())
     assert manifest["diverse_approval"]["seed"] == seed
     assert manifest["diverse_approval"]["count"] == len(posts)
+
+
+def test_default_team_list_is_the_api_checkout_s_internal_users_file():
+    # One list of team accounts, owned by the api (which targets PostHog flags
+    # with it); internal-tools reads it from the sibling checkout.
+    internal_tools = gs.DEV_USERS_FILE.parents[4] / "internal-tools"
+    assert gs.DEV_USERS_FILE.parts[-4:] == ("api", "src", "app", "internal_users.json")
+    # The api checkout sits next to this repo's checkout.
+    assert gs.DEV_USERS_FILE.parents[3].parent == internal_tools.parent
+
+
+def test_missing_team_list_points_at_the_api_checkout(tmp_path):
+    with pytest.raises(SystemExit) as exit_info:
+        gs.load_dev_users(tmp_path / "internal_users.json")
+    assert "api repo" in str(exit_info.value)
