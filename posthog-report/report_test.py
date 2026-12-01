@@ -30,7 +30,7 @@ def test_table_has_a_header_then_one_line_per_metric_all_one_width():
     lines = report.table(ROWS)
     assert all(not x for x in lines[1::2])  # a blank line between rows
     lines = lines[::2]
-    assert lines[0].split() == ["8", "Weeks", "11-09", "vs", "Prev"]
+    assert lines[0].split() == ["8", "Weeks", "11-09", "Chg"]
     assert [x.split()[:-3] for x in lines[1:]] == [n.split() for n in NAMES]
     assert lines[1 + NAMES.index("Likes")].split() == ["Likes", "█▇", "30", "-25%"]
     assert lines[1 + NAMES.index("Replies")].split() == ["Replies", "█▁", "0", "-100%"]
@@ -43,16 +43,31 @@ def test_table_of_a_single_week_has_no_change_to_show():
     assert [x.split()[-1] for x in report.table(ROWS[:1])[2::2]] == ["·"] * len(NAMES)
 
 
-def test_report_is_the_table_between_two_rules_with_the_notes_under_them():
+def test_count_is_exact_under_10_000_and_three_digits_with_a_unit_from_there():
+    shown = {0: "0", 9_999: "9,999", 10_000: "10.0k", 25_346: "25.3k", 99_949: "99.9k"}
+    shown |= {99_950: "100k", 298_287: "298k", 999_499: "999k", 999_500: "1.00M"}
+    shown |= {1_294_000: "1.29M", 12_940_000: "12.9M", 129_400_000: "129M"}
+    assert {n: report.count(n) for n in shown} == shown
+
+
+def test_table_fits_a_phone_screen_at_its_widest_count_and_change():
+    rows = [(week, dict.fromkeys(NAMES, 25_346)) for week, _ in ROWS]
+    rows[1][1]["Likes"] = 0  # -100%, the widest change
+    assert max(len(x) for x in report.table(rows)) <= 34
+
+
+def test_report_is_the_title_the_table_and_the_notes():
     lines = report.report(ROWS).splitlines()
-    assert lines[0].startswith(f"╭─ {report.TITLE} ─") and lines[0].endswith("╮")
-    assert lines[-3].startswith("╰") and len(lines[-3]) == len(lines[0])
-    assert [x.strip() for x in lines[-2:]] == [report.NOTE, report.LAST_BAR.format("11-09")]
-    assert max(len(x) for x in lines[1:-3]) == len(lines[0]) - report.PAD - 1
+    assert lines[0] == report.TITLE
+    assert lines[2:-3] == report.table(ROWS)
+    assert lines[-2:] == [report.NOTE, report.LAST_BAR.format("11-09")]
 
 
-def test_colour_changes_nothing_but_the_escapes():
-    assert report.ESCAPE.sub("", report.report(ROWS, color=True)) == report.report(ROWS)
+def test_message_has_only_the_table_in_the_code_block_and_colour_adds_only_escapes():
+    head, block, tail = report.message(ROWS, ENV).split("```")
+    assert head == f"**{report.TITLE}**\n"
+    assert report.ESCAPE.sub("", block) == "ansi\n" + "\n".join(report.table(ROWS)) + "\n"
+    assert tail.splitlines()[1:3] == [report.NOTE, report.LAST_BAR.format("11-09")]
 
 
 def test_change_is_green_when_good_yellow_when_bad_and_plain_when_small():
