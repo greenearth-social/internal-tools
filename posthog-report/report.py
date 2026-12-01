@@ -96,6 +96,7 @@ NOTE = "Each histogram runs from 0 to its own max."
 README = "https://github.com/greenearth-social/internal-tools/tree/main/posthog-report#readme"
 DASHBOARD = 1837147  # the "Growth" dashboard in PostHog
 LAST_BAR = "The last bar is the week of {}."  # filled with that week's Monday
+CHG = "Chg is the change from the week of {}."  # filled with the Monday of the week before
 
 Week = tuple[str, dict[str, int]]
 
@@ -215,8 +216,9 @@ def table(rows: list[Week], color: bool = False) -> list[str]:
 
 
 def notes(rows: list[Week]) -> list[str]:
-    """The lines under the table."""
-    return [NOTE, LAST_BAR.format(rows[-1][0])]
+    """The lines under the table; nothing about Chg when there is no week before to name."""
+    before = [CHG.format(rows[-2][0])] if len(rows) > 1 else []
+    return [NOTE, LAST_BAR.format(rows[-1][0]), *before]
 
 
 def report(rows: list[Week]) -> str:
