@@ -21,6 +21,12 @@
 services:
   bridgeu-postgres:
     image: postgres:18
+    # An init as PID 1, not the postmaster: a healthcheck that times out under
+    # load leaves pg_isready orphaned, and a postmaster that reaps an unknown
+    # child exiting nonzero treats it as a crashed backend and restarts every
+    # connection, bridgeu-api's pool included ("server closed the connection
+    # unexpectedly" on the next feed request).
+    init: true
     environment:
       - POSTGRES_USER=bridgeu
       - POSTGRES_PASSWORD=bridgeu

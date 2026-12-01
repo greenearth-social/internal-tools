@@ -107,6 +107,8 @@ def test_bridgeu_postgres_is_local_and_its_data_belongs_to_the_instance():
         "${GE_DEV_BIND:-127.0.0.1}:${GE_DEV_PORT_BRIDGEU_POSTGRES:-55432}:5432"
     ]
     assert postgres["volumes"] == ["bridgeu_pgdata:/var/lib/postgresql"]
+    # Orphaned healthcheck processes must not be reaped by the postmaster.
+    assert postgres["init"] is True
     # Explicit global names would make separate devctl instances share data or containers.
     assert "container_name" not in postgres
     assert compose["volumes"]["bridgeu_pgdata"] is None
