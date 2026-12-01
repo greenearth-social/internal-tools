@@ -44,3 +44,8 @@ Needs `POSTHOG_API_KEY`, `POSTHOG_PROJECT_ID` and `DISCORD_WEBHOOK_URL`: repo
 secrets for the Monday run (`.github/workflows/posthog-report.yml`), or a
 gitignored `.env` beside `report.py`. This repository's Action logs are public,
 so the workflow only posts and never prints the numbers.
+
+GitHub starts scheduled runs late and sometimes not at all, so the workflow
+tries every half hour through Monday (Pacific), starting just after midnight.
+The first attempt that gets through posts and leaves a marker for the week;
+later attempts see the marker and stop. A manual run always posts.
