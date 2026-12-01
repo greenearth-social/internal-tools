@@ -7,6 +7,7 @@ ROWS = [
     ("11-09", dict.fromkeys(NAMES, 10) | {"Likes": 30, "Replies": 0, "Show more": 8}),
 ]
 ROWS[0][1]["Show less"], ROWS[1][1]["Show less"] = 2, 3
+NOTES = [report.NOTE, report.LAST_BAR.format("11-09"), report.CHG.format("11-02")]
 
 
 def test_every_row_is_fetched_and_every_fetched_metric_is_a_row():
@@ -59,15 +60,19 @@ def test_table_fits_a_phone_screen_at_its_widest_count_and_change():
 def test_report_is_the_title_the_table_and_the_notes():
     lines = report.report(ROWS).splitlines()
     assert lines[0] == report.TITLE
-    assert lines[2:-3] == report.table(ROWS)
-    assert lines[-2:] == [report.NOTE, report.LAST_BAR.format("11-09")]
+    assert lines[2:-4] == report.table(ROWS)
+    assert lines[-3:] == NOTES
 
 
 def test_message_has_only_the_table_in_the_code_block_and_colour_adds_only_escapes():
     head, block, tail = report.message(ROWS, ENV).split("```")
     assert head == f"**{report.TITLE}**\n"
     assert report.ESCAPE.sub("", block) == "ansi\n" + "\n".join(report.table(ROWS)) + "\n"
-    assert tail.splitlines()[1:3] == [report.NOTE, report.LAST_BAR.format("11-09")]
+    assert tail.splitlines()[1:-1] == NOTES
+
+
+def test_notes_of_a_single_week_say_nothing_about_chg():
+    assert report.notes(ROWS[:1]) == [report.NOTE, report.LAST_BAR.format("11-02")]
 
 
 def test_change_is_green_when_good_yellow_when_bad_and_plain_when_small():
