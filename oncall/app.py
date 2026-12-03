@@ -56,6 +56,14 @@ _DEFERRED_MESSAGE = 5
 _MODAL = 9
 
 ESCALATION_THRESHOLD_MINUTES = 15
+DISCORD_MESSAGE_LIMIT = 2000
+
+# These production policies monitor one service and drop its labels when aggregating.
+_SINGLE_SERVICE_POLICIES = {
+    "api-5xx-error-rate-high": "greenearth-api-prod",
+    "feed-low-fulfillment": "greenearth-api-prod",
+    "low-candidate-generator-fill-share": "greenearth-api-prod",
+}
 
 
 @asynccontextmanager
@@ -134,17 +142,21 @@ def _monitoring_url(value: object) -> str:
     return ""
 
 
-def _investigation_lines(incident: dict) -> list[str]:
+def _investigation_lines(incident: dict, policy_name: str) -> list[str]:
     resource = _webhook_object(incident.get("resource"))
     resource_labels = _webhook_object(resource.get("labels"))
     metric = _webhook_object(incident.get("metric"))
     metric_labels = _webhook_object(metric.get("labels"))
+    policy_labels = _webhook_object(incident.get("policy_user_labels"))
 
-    service_name = _alert_label(resource_labels.get("service_name")) or _alert_label(
-        metric_labels.get("service_name")
+    service_name = (
+        _alert_label(resource_labels.get("service_name"))
+        or _alert_label(metric_labels.get("service_name"))
+        or _alert_label(policy_labels.get("service_name"))
     )
     if not service_name and resource.get("type") == "generic_task":
         service_name = _alert_label(resource_labels.get("job"))
+    service_name = service_name or _SINGLE_SERVICE_POLICIES.get(policy_name, "")
 
     lines = []
     if service_name:
@@ -164,6 +176,37 @@ def _investigation_lines(incident: dict) -> list[str]:
     return lines
 
 
+def _discord_length(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _shorten_discord_text(text: str, limit: int) -> str:
+    if limit <= 0:
+        return ""
+    encoded = text.encode("utf-16-le")
+    if len(encoded) <= limit * 2:
+        return text
+    return encoded[: (limit - 1) * 2].decode("utf-16-le", errors="ignore") + "…"
+
+
+def _alert_message(
+    prefix: str, summary: str, investigation_lines: list[str], runbook_section: str
+) -> str:
+    details = "".join(f"\n{line}" for line in investigation_lines)
+    suffix = f"{details}\n\n{runbook_section}"
+    if _discord_length(prefix + suffix) > DISCORD_MESSAGE_LIMIT:
+        # The service and incident link take priority over the runbook and summary.
+        suffix = details
+
+    budget = DISCORD_MESSAGE_LIMIT - _discord_length(suffix)
+    prefix = _shorten_discord_text(prefix, budget)
+    separator = " | "
+    available = budget - _discord_length(prefix) - len(separator)
+    if summary and available > 0:
+        prefix += separator + _shorten_discord_text(summary, available)
+    return prefix + suffix
+
+
 @app.post("/alert")
 async def alert(request: Request):
     payload = await request.json()
@@ -177,10 +220,8 @@ async def alert(request: Request):
     policy_name = incident.get("policy_name") or incident.get("condition_name", "Unknown alert")
     severity = incident.get("severity", "WARNING").upper()
     started_at = datetime.fromtimestamp(incident.get("started_at", 0), tz=UTC)
-    summary = incident.get("summary", "")
-    alert_details = "\n".join(
-        [f"Alert ID: `{alert_id}` | {summary}", *_investigation_lines(incident)]
-    )
+    summary = str(incident.get("summary") or "")
+    alert_id_line = f"Alert ID: `{alert_id}`"
 
     found, _ = fetch_runbook(policy_name, RUNBOOKS_BRANCH)
     rb_url = runbook_url(policy_name, RUNBOOKS_BRANCH)
@@ -204,9 +245,7 @@ async def alert(request: Request):
             else "No runbook found - run `/runbook add` to capture the fix."
         )
 
-        message = (
-            f"🚨 **[CRITICAL]** {policy_name}\n{oncall_line}\n{alert_details}\n\n{runbook_section}"
-        )
+        prefix = f"🚨 **[CRITICAL]** {policy_name}\n{oncall_line}\n{alert_id_line}"
 
         try:
             create_alert(request.app.state.db, alert_id, policy_name, "critical", found, started_at)
@@ -215,8 +254,11 @@ async def alert(request: Request):
 
     else:
         runbook_section = f"Runbook: {rb_url}" if found else "No runbook found."
-        message = f"⚠️ **[WARNING]** {policy_name}\n{alert_details}\n\n{runbook_section}"
+        prefix = f"⚠️ **[WARNING]** {policy_name}\n{alert_id_line}"
 
+    message = _alert_message(
+        prefix, summary, _investigation_lines(incident, policy_name), runbook_section
+    )
     try:
         send_channel_message(DISCORD_ONCALL_CHANNEL_ID, DISCORD_BOT_TOKEN, message)
     except Exception:
