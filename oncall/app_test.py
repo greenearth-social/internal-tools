@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -95,7 +96,158 @@ def test_alert_warning_posts_without_mention_no_firestore(client, mock_db):
     sent_content = mock_send.call_args[0][2]
     assert "WARNING" in sent_content
     assert "@" not in sent_content
+    assert "Service:" not in sent_content
+    assert "Resource:" not in sent_content
+    assert "Alert details:" not in sent_content
     mock_create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("severity", "service_name"),
+    [("WARNING", "megastream-ingest-prod"), ("CRITICAL", "greenearth-api-prod")],
+)
+def test_alert_posts_service_and_link_for_shared_policy(client, mock_db, severity, service_name):
+    policy = "Persistent Service Memory High"
+    url = "https://console.cloud.google.com/monitoring/alerting/incidents/inc-warn01?project=prod"
+    incident = {
+        **GCP_WARNING_PAYLOAD["incident"],
+        "policy_name": policy,
+        "severity": severity,
+        "summary": "Memory utilization exceeded threshold",
+        "resource": {"type": "cloud_run_revision", "labels": {"service_name": service_name}},
+        "metric": {"labels": {"service_name": "fallback-service"}},
+        "url": url,
+    }
+
+    with (
+        patch(
+            "app.get_current_oncall",
+            return_value={"user_id": "uid1", "until": "2026-08-15T23:59:59+00:00"},
+        ),
+        patch("app.get_user", return_value={"name": "Inseon"}),
+        patch("app.fetch_runbook", return_value=(True, "## Steps")) as mock_fetch,
+        patch("app.send_channel_message") as mock_send,
+        patch("app.create_alert") as mock_create,
+    ):
+        response = client.post("/alert", json={"incident": incident})
+
+    assert response.status_code == 200
+    mock_send.assert_called_once()
+    content = mock_send.call_args.args[2]
+    assert f"**[{severity}]** {policy}" in content
+    assert (
+        f"Alert ID: `inc-warn01` | {incident['summary']}\n"
+        f"Service: `{service_name}`\n"
+        f"Alert details: <{url}>\n\n"
+        "Runbook: https://github.com/greenearth-social/internal-tools/blob/main/"
+        "oncall/runbooks/persistent-service-memory-high.md"
+    ) in content
+    mock_fetch.assert_called_once_with(policy, "main")
+
+    if severity == "CRITICAL":
+        assert "`/ack inc-warn01`" in content
+        mock_create.assert_called_once_with(
+            mock_db,
+            "inc-warn01",
+            policy,
+            "critical",
+            True,
+            datetime.fromtimestamp(incident["started_at"], tz=UTC),
+        )
+    else:
+        assert "`/ack inc-warn01`" not in content
+        mock_create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected_line"),
+    [
+        (
+            {
+                "resource": {"type": "generic_task", "labels": {"job": "megastream-ingest"}},
+                "metric": {"labels": {"service_name": "greenearth-api"}},
+            },
+            "Service: `greenearth-api`",
+        ),
+        (
+            {
+                "resource": {"type": "generic_task", "labels": {"job": "megastream-ingest"}},
+                "metric": {"labels": {"service_name": " "}},
+            },
+            "Service: `megastream-ingest`",
+        ),
+        (
+            {
+                "resource": {"type": "prometheus_target", "labels": {"job": "exporter"}},
+                "metric": {"labels": {"cluster": "greenearth-stage-cluster"}},
+                "resource_display_name": "exporter-123",
+            },
+            "Resource: `greenearth-stage-cluster`",
+        ),
+        (
+            {
+                "resource": {"labels": None},
+                "metric": {"labels": "invalid"},
+                "resource_display_name": " Elasticsearch node ",
+                "resource_name": "elasticsearch-0",
+            },
+            "Resource: `Elasticsearch node`",
+        ),
+        (
+            {"resource": None, "resource_display_name": 42, "resource_name": "elasticsearch-0"},
+            "Resource: `elasticsearch-0`",
+        ),
+        ({"resource": [], "metric": "invalid", "resource_name": " "}, None),
+        ({}, None),
+    ],
+)
+def test_alert_handles_fallback_resource_metadata(client, metadata, expected_line):
+    url = "https://console.cloud.google.com/monitoring/alerting/incidents/inc-warn01?project=prod"
+    incident = {**GCP_WARNING_PAYLOAD["incident"], **metadata, "url": url}
+    with (
+        patch("app.fetch_runbook", return_value=(False, "")),
+        patch("app.send_channel_message") as mock_send,
+    ):
+        response = client.post("/alert", json={"incident": incident})
+
+    assert response.status_code == 200
+    mock_send.assert_called_once()
+    lines = mock_send.call_args.args[2].splitlines()
+    identity_lines = [line for line in lines if line.startswith(("Service:", "Resource:"))]
+    assert identity_lines == ([expected_line] if expected_line else [])
+    assert f"Alert details: <{url}>" in lines
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        None,
+        123,
+        " ",
+        "http://console.cloud.google.com/monitoring/alerting/incidents/id",
+        "https://console.cloud.google.com.example.org/monitoring/alerting/incidents/id",
+        "https://console.cloud.google.com@other.example/monitoring/alerting/incidents/id",
+        "https://console.cloud.google.com/monitoring/alerting/incidents/>id",
+        "https://[broken",
+    ],
+)
+def test_alert_omits_invalid_details_link(client, url):
+    incident = {
+        **GCP_WARNING_PAYLOAD["incident"],
+        "resource": {"labels": {"service_name": "greenearth-api-prod"}},
+        "url": url,
+    }
+    with (
+        patch("app.fetch_runbook", return_value=(False, "")),
+        patch("app.send_channel_message") as mock_send,
+    ):
+        response = client.post("/alert", json={"incident": incident})
+
+    assert response.status_code == 200
+    mock_send.assert_called_once()
+    content = mock_send.call_args.args[2]
+    assert "Service: `greenearth-api-prod`" in content
+    assert "Alert details:" not in content
 
 
 @pytest.mark.parametrize(

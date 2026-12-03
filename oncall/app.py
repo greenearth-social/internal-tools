@@ -3,6 +3,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
+from urllib.parse import urlsplit
 
 import google.cloud.firestore as fs
 from discord_utils import (
@@ -106,6 +107,63 @@ async def check_escalations(request: Request):
     return {"escalated": len(stale)}
 
 
+def _webhook_object(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _alert_label(value: object) -> str:
+    if isinstance(value, str):
+        label = value.strip()
+        if label.isprintable() and "`" not in label:
+            return label
+    return ""
+
+
+def _monitoring_url(value: object) -> str:
+    if not isinstance(value, str) or any(
+        char.isspace() or not char.isprintable() or char in '<>"`\\' for char in value
+    ):
+        return ""
+
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return ""
+    if url.scheme == "https" and url.netloc.lower() == "console.cloud.google.com":
+        return value
+    return ""
+
+
+def _investigation_lines(incident: dict) -> list[str]:
+    resource = _webhook_object(incident.get("resource"))
+    resource_labels = _webhook_object(resource.get("labels"))
+    metric = _webhook_object(incident.get("metric"))
+    metric_labels = _webhook_object(metric.get("labels"))
+
+    service_name = _alert_label(resource_labels.get("service_name")) or _alert_label(
+        metric_labels.get("service_name")
+    )
+    if not service_name and resource.get("type") == "generic_task":
+        service_name = _alert_label(resource_labels.get("job"))
+
+    lines = []
+    if service_name:
+        lines.append(f"Service: `{service_name}`")
+    else:
+        resource_name = (
+            _alert_label(metric_labels.get("cluster"))
+            or _alert_label(incident.get("resource_display_name"))
+            or _alert_label(incident.get("resource_name"))
+        )
+        if resource_name:
+            lines.append(f"Resource: `{resource_name}`")
+
+    url = _monitoring_url(incident.get("url"))
+    if url:
+        lines.append(f"Alert details: <{url}>")
+    return lines
+
+
 @app.post("/alert")
 async def alert(request: Request):
     payload = await request.json()
@@ -120,6 +178,9 @@ async def alert(request: Request):
     severity = incident.get("severity", "WARNING").upper()
     started_at = datetime.fromtimestamp(incident.get("started_at", 0), tz=UTC)
     summary = incident.get("summary", "")
+    alert_details = "\n".join(
+        [f"Alert ID: `{alert_id}` | {summary}", *_investigation_lines(incident)]
+    )
 
     found, _ = fetch_runbook(policy_name, RUNBOOKS_BRANCH)
     rb_url = runbook_url(policy_name, RUNBOOKS_BRANCH)
@@ -144,10 +205,7 @@ async def alert(request: Request):
         )
 
         message = (
-            f"🚨 **[CRITICAL]** {policy_name}\n"
-            f"{oncall_line}\n"
-            f"Alert ID: `{alert_id}` | {summary}\n\n"
-            f"{runbook_section}"
+            f"🚨 **[CRITICAL]** {policy_name}\n{oncall_line}\n{alert_details}\n\n{runbook_section}"
         )
 
         try:
@@ -157,11 +215,7 @@ async def alert(request: Request):
 
     else:
         runbook_section = f"Runbook: {rb_url}" if found else "No runbook found."
-        message = (
-            f"⚠️ **[WARNING]** {policy_name}\n"
-            f"Alert ID: `{alert_id}` | {summary}\n\n"
-            f"{runbook_section}"
-        )
+        message = f"⚠️ **[WARNING]** {policy_name}\n{alert_details}\n\n{runbook_section}"
 
     try:
         send_channel_message(DISCORD_ONCALL_CHANNEL_ID, DISCORD_BOT_TOKEN, message)
