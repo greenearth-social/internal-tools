@@ -30,7 +30,7 @@ from github_utils import (
     request_pr_reviewers,
     set_project_item_status,
 )
-from runbooks import fetch_runbook, runbook_url
+from runbooks import fetch_runbook, policy_name_to_slug, runbook_url
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +156,9 @@ def _investigation_lines(incident: dict, policy_name: str) -> list[str]:
     )
     if not service_name and resource.get("type") == "generic_task":
         service_name = _alert_label(resource_labels.get("job"))
-    service_name = service_name or _SINGLE_SERVICE_POLICIES.get(policy_name, "")
+    service_name = service_name or _SINGLE_SERVICE_POLICIES.get(
+        policy_name_to_slug(policy_name), ""
+    )
 
     lines = []
     if service_name:

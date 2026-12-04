@@ -172,6 +172,13 @@ def test_alert_posts_service_and_link_for_shared_policy(client, mock_db, severit
             "greenearth-api-prod",
         ),
         (
+            "API 5xx Error Rate High",
+            "prometheus_target",
+            {},
+            {},
+            "greenearth-api-prod",
+        ),
+        (
             "low-candidate-generator-fill-share",
             "prometheus_target",
             {"labels": {"generator_name": "llm_query_vector", "value": "0"}},
