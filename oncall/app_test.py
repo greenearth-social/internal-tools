@@ -1,8 +1,10 @@
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 
@@ -95,7 +97,279 @@ def test_alert_warning_posts_without_mention_no_firestore(client, mock_db):
     sent_content = mock_send.call_args[0][2]
     assert "WARNING" in sent_content
     assert "@" not in sent_content
+    assert "Service: `greenearth-api-prod`" in sent_content
+    assert "Resource:" not in sent_content
+    assert "Alert details:" not in sent_content
     mock_create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("severity", "service_name"),
+    [("WARNING", "megastream-ingest-prod"), ("CRITICAL", "greenearth-api-prod")],
+)
+def test_alert_posts_service_and_link_for_shared_policy(client, mock_db, severity, service_name):
+    policy = "Persistent Service Memory High"
+    url = "https://console.cloud.google.com/monitoring/alerting/incidents/inc-warn01?project=prod"
+    incident = {
+        **GCP_WARNING_PAYLOAD["incident"],
+        "policy_name": policy,
+        "severity": severity,
+        "summary": "Memory utilization exceeded threshold",
+        "resource": {"type": "cloud_run_revision", "labels": {"service_name": service_name}},
+        "metric": {"labels": {"service_name": "fallback-service"}},
+        "policy_user_labels": {"service_name": "policy-service"},
+        "url": url,
+    }
+
+    with (
+        patch(
+            "app.get_current_oncall",
+            return_value={"user_id": "uid1", "until": "2026-08-15T23:59:59+00:00"},
+        ),
+        patch("app.get_user", return_value={"name": "Inseon"}),
+        patch("app.fetch_runbook", return_value=(True, "## Steps")) as mock_fetch,
+        patch("app.send_channel_message") as mock_send,
+        patch("app.create_alert") as mock_create,
+    ):
+        response = client.post("/alert", json={"incident": incident})
+
+    assert response.status_code == 200
+    mock_send.assert_called_once()
+    content = mock_send.call_args.args[2]
+    assert f"**[{severity}]** {policy}" in content
+    assert (
+        f"Alert ID: `inc-warn01` | {incident['summary']}\n"
+        f"Service: `{service_name}`\n"
+        f"Alert details: <{url}>\n\n"
+        "Runbook: https://github.com/greenearth-social/internal-tools/blob/main/"
+        "oncall/runbooks/persistent-service-memory-high.md"
+    ) in content
+    mock_fetch.assert_called_once_with(policy, "main")
+
+    if severity == "CRITICAL":
+        assert "`/ack inc-warn01`" in content
+        mock_create.assert_called_once_with(
+            mock_db,
+            "inc-warn01",
+            policy,
+            "critical",
+            True,
+            datetime.fromtimestamp(incident["started_at"], tz=UTC),
+        )
+    else:
+        assert "`/ack inc-warn01`" not in content
+        mock_create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("policy_name", "resource_type", "metric", "policy_labels", "expected_service"),
+    [
+        (
+            "api-5xx-error-rate-high",
+            "prometheus_target",
+            {"type": "run.googleapis.com/request_count", "labels": {"value": "5.2"}},
+            {},
+            "greenearth-api-prod",
+        ),
+        (
+            "API 5xx Error Rate High",
+            "prometheus_target",
+            {},
+            {},
+            "greenearth-api-prod",
+        ),
+        (
+            "low-candidate-generator-fill-share",
+            "prometheus_target",
+            {"labels": {"generator_name": "llm_query_vector", "value": "0"}},
+            {},
+            "greenearth-api-prod",
+        ),
+        (
+            "feed-low-fulfillment",
+            "generic_task",
+            {"type": "custom.googleapis.com/greenearth-api/feed.snapshot.posts_fulfilled_ratio"},
+            {},
+            "greenearth-api-prod",
+        ),
+        (
+            "api-5xx-error-rate-high",
+            "prometheus_target",
+            {},
+            {"service_name": "greenearth-api-stage"},
+            "greenearth-api-stage",
+        ),
+    ],
+)
+def test_alert_identifies_service_after_aggregation(
+    client, policy_name, resource_type, metric, policy_labels, expected_service
+):
+    url = "https://console.cloud.google.com/monitoring/alerting/incidents/inc-warn01?project=prod"
+    incident = {
+        **GCP_WARNING_PAYLOAD["incident"],
+        "policy_name": policy_name,
+        "metric": metric,
+        "resource": {"type": resource_type},
+        "policy_user_labels": policy_labels,
+        "url": url,
+    }
+    with (
+        patch("app.fetch_runbook", return_value=(False, "")),
+        patch("app.send_channel_message") as mock_send,
+    ):
+        response = client.post("/alert", json={"incident": incident})
+
+    assert response.status_code == 200
+    mock_send.assert_called_once()
+    content = mock_send.call_args.args[2]
+    assert f"Service: `{expected_service}`\nAlert details: <{url}>" in content
+
+
+@pytest.mark.parametrize(
+    ("severity", "summary"),
+    [("CRITICAL", "Memory utilization exceeded. " * 80), ("WARNING", "🚀" * 1200)],
+)
+def test_long_alert_reaches_discord_with_service_and_link(client, severity, summary):
+    url = "https://console.cloud.google.com/monitoring/alerting/incidents/inc-warn01?project=prod"
+    incident = {
+        **GCP_WARNING_PAYLOAD["incident"],
+        "policy_name": "persistent-service-memory-high",
+        "severity": severity,
+        "summary": summary,
+        "resource": {
+            "type": "cloud_run_revision",
+            "labels": {"service_name": "jetstream-ingest-prod"},
+        },
+        "url": url,
+    }
+    accepted = []
+
+    def discord_post(request_url, *, headers, json):
+        content = json["content"]
+        over_limit = len(content.encode("utf-16-le")) // 2 > 2000
+        if not over_limit:
+            accepted.append(content)
+        return httpx.Response(
+            400 if over_limit else 200, request=httpx.Request("POST", request_url)
+        )
+
+    with (
+        patch("app.fetch_runbook", return_value=(True, "## Steps")),
+        patch(
+            "app.get_current_oncall",
+            return_value={"user_id": "uid1", "until": "2026-08-15T23:59:59+00:00"},
+        ),
+        patch("app.get_user", return_value={"name": "Inseon"}),
+        patch("app.create_alert"),
+        patch("discord_utils.httpx.post", side_effect=discord_post) as mock_post,
+    ):
+        response = client.post("/alert", json={"incident": incident})
+
+    assert response.json() == {"status": "ok"}
+    mock_post.assert_called_once()
+    (content,) = accepted
+    assert f"**[{severity}]** persistent-service-memory-high" in content
+    assert f"Alert ID: `inc-warn01` | {summary[:20]}" in content
+    assert f"…\nService: `jetstream-ingest-prod`\nAlert details: <{url}>" in content
+    assert "oncall/runbooks/persistent-service-memory-high.md" in content
+    if severity == "CRITICAL":
+        assert "`/ack inc-warn01`" in content
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected_line"),
+    [
+        (
+            {
+                "resource": {"type": "generic_task", "labels": {"job": "megastream-ingest"}},
+                "metric": {"labels": {"service_name": "greenearth-api"}},
+            },
+            "Service: `greenearth-api`",
+        ),
+        (
+            {
+                "resource": {"type": "generic_task", "labels": {"job": "megastream-ingest"}},
+                "metric": {"labels": {"service_name": " "}},
+            },
+            "Service: `megastream-ingest`",
+        ),
+        (
+            {
+                "resource": {"type": "prometheus_target", "labels": {"job": "exporter"}},
+                "metric": {"labels": {"cluster": "greenearth-stage-cluster"}},
+                "resource_display_name": "exporter-123",
+            },
+            "Resource: `greenearth-stage-cluster`",
+        ),
+        (
+            {
+                "resource": {"labels": None},
+                "metric": {"labels": "invalid"},
+                "resource_display_name": " Elasticsearch node ",
+                "resource_name": "elasticsearch-0",
+            },
+            "Resource: `Elasticsearch node`",
+        ),
+        (
+            {"resource": None, "resource_display_name": 42, "resource_name": "elasticsearch-0"},
+            "Resource: `elasticsearch-0`",
+        ),
+        ({"resource": [], "metric": "invalid", "resource_name": " "}, None),
+        ({}, None),
+    ],
+)
+def test_alert_handles_fallback_resource_metadata(client, metadata, expected_line):
+    url = "https://console.cloud.google.com/monitoring/alerting/incidents/inc-warn01?project=prod"
+    incident = {
+        **GCP_WARNING_PAYLOAD["incident"],
+        "policy_name": "Unknown policy",
+        **metadata,
+        "url": url,
+    }
+    with (
+        patch("app.fetch_runbook", return_value=(False, "")),
+        patch("app.send_channel_message") as mock_send,
+    ):
+        response = client.post("/alert", json={"incident": incident})
+
+    assert response.status_code == 200
+    mock_send.assert_called_once()
+    lines = mock_send.call_args.args[2].splitlines()
+    identity_lines = [line for line in lines if line.startswith(("Service:", "Resource:"))]
+    assert identity_lines == ([expected_line] if expected_line else [])
+    assert f"Alert details: <{url}>" in lines
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        None,
+        123,
+        " ",
+        "http://console.cloud.google.com/monitoring/alerting/incidents/id",
+        "https://console.cloud.google.com.example.org/monitoring/alerting/incidents/id",
+        "https://console.cloud.google.com@other.example/monitoring/alerting/incidents/id",
+        "https://console.cloud.google.com/monitoring/alerting/incidents/>id",
+        "https://[broken",
+    ],
+)
+def test_alert_omits_invalid_details_link(client, url):
+    incident = {
+        **GCP_WARNING_PAYLOAD["incident"],
+        "resource": {"labels": {"service_name": "greenearth-api-prod"}},
+        "url": url,
+    }
+    with (
+        patch("app.fetch_runbook", return_value=(False, "")),
+        patch("app.send_channel_message") as mock_send,
+    ):
+        response = client.post("/alert", json={"incident": incident})
+
+    assert response.status_code == 200
+    mock_send.assert_called_once()
+    content = mock_send.call_args.args[2]
+    assert "Service: `greenearth-api-prod`" in content
+    assert "Alert details:" not in content
 
 
 @pytest.mark.parametrize(
@@ -586,26 +860,12 @@ def test_finalize_happy_path_posts_success(mock_db):
         patch("app.create_runbook_pr", return_value=_PR_RESULT) as mock_pr,
         patch("app.list_registered_users", return_value=_USERS),
         patch("app.request_pr_reviewers") as mock_reviewers,
-        patch("app.add_pr_to_project", return_value="PVTI_new") as mock_add,
-        patch("app.set_project_item_status") as mock_status,
         patch("app.edit_original_interaction_response") as mock_edit,
     ):
         _run(_finalize(mock_db))
 
     mock_pr.assert_called_once()
     mock_reviewers.assert_called_once_with(os.environ["GE_GITHUB_TOKEN"], 42, ["ian-gh", "max-gh"])
-    mock_add.assert_called_once_with(
-        os.environ["GE_GITHUB_TOKEN"],
-        os.environ["GE_ONCALL_RUNBOOK_PROJECT_ID"],
-        "PR_kwDO_abc",
-    )
-    mock_status.assert_called_once_with(
-        os.environ["GE_GITHUB_TOKEN"],
-        os.environ["GE_ONCALL_RUNBOOK_PROJECT_ID"],
-        "PVTI_new",
-        os.environ["GE_ONCALL_RUNBOOK_STATUS_FIELD_ID"],
-        os.environ["GE_ONCALL_RUNBOOK_STATUS_INREVIEW_OPTION_ID"],
-    )
     mock_edit.assert_called_once()
     followup_content = mock_edit.call_args.args[2]
     assert followup_content.startswith("✓ Runbook PR opened:")
@@ -617,8 +877,6 @@ def test_finalize_excludes_submitter_from_reviewers(mock_db):
         patch("app.create_runbook_pr", return_value=_PR_RESULT),
         patch("app.list_registered_users", return_value=_USERS),
         patch("app.request_pr_reviewers") as mock_reviewers,
-        patch("app.add_pr_to_project", return_value="PVTI_new"),
-        patch("app.set_project_item_status"),
         patch("app.edit_original_interaction_response"),
     ):
         _run(_finalize(mock_db, submitter_user_id="uid2"))  # Ian submits
@@ -632,13 +890,11 @@ def test_finalize_pr_creation_failure_reports_failure(mock_db):
     with (
         patch("app.create_runbook_pr", side_effect=RuntimeError("boom")),
         patch("app.request_pr_reviewers") as mock_reviewers,
-        patch("app.add_pr_to_project") as mock_add,
         patch("app.edit_original_interaction_response") as mock_edit,
     ):
         _run(_finalize(mock_db))
 
     mock_reviewers.assert_not_called()
-    mock_add.assert_not_called()
     mock_edit.assert_called_once()
     assert "Failed to open PR" in mock_edit.call_args.args[2]
 
@@ -648,8 +904,6 @@ def test_finalize_reviewer_failure_reported_but_pr_still_succeeds(mock_db):
         patch("app.create_runbook_pr", return_value=_PR_RESULT),
         patch("app.list_registered_users", return_value=_USERS),
         patch("app.request_pr_reviewers", side_effect=RuntimeError("no perms")),
-        patch("app.add_pr_to_project", return_value="PVTI_new"),
-        patch("app.set_project_item_status"),
         patch("app.edit_original_interaction_response") as mock_edit,
     ):
         _run(_finalize(mock_db))
@@ -660,30 +914,12 @@ def test_finalize_reviewer_failure_reported_but_pr_still_succeeds(mock_db):
     assert content.startswith("⚠")
 
 
-def test_finalize_project_failure_reported_but_pr_still_succeeds(mock_db):
-    with (
-        patch("app.create_runbook_pr", return_value=_PR_RESULT),
-        patch("app.list_registered_users", return_value=_USERS),
-        patch("app.request_pr_reviewers"),
-        patch("app.add_pr_to_project", side_effect=RuntimeError("GraphQL boom")),
-        patch("app.set_project_item_status"),
-        patch("app.edit_original_interaction_response") as mock_edit,
-    ):
-        _run(_finalize(mock_db))
-
-    content = mock_edit.call_args.args[2]
-    assert _PR_RESULT["html_url"] in content
-    assert "project" in content
-
-
 def test_finalize_no_registered_users_skips_reviewer_request(mock_db):
     """Solo submitter — reviewer pool empty after filtering out submitter."""
     with (
         patch("app.create_runbook_pr", return_value=_PR_RESULT),
         patch("app.list_registered_users", return_value=[_USERS[0]]),
         patch("app.request_pr_reviewers") as mock_reviewers,
-        patch("app.add_pr_to_project", return_value="PVTI_new"),
-        patch("app.set_project_item_status"),
         patch("app.edit_original_interaction_response") as mock_edit,
     ):
         _run(_finalize(mock_db))
