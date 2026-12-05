@@ -5,9 +5,7 @@ severity: critical
 
 ## API 5xx Error Rate High
 
-This alert triggers when the Cloud Run 5xx response rate or the feed render failure rate exceeds 1% sustained over a 5-minute window in production.
-
-**Trigger:** `namespace=prod`, `traffic=real`: HTTP 5xx responses or failed/degraded renders exceed 1% of total requests over a 5-minute window.
+This alert monitors HTTP 5xx responses from the `greenearth-api-prod` Cloud Run service. It opens when the 5-minute rolling 5xx rate exceeds 1% for 5 consecutive minutes. Use the Bottleneck Dashboard to check whether failed or degraded feed renders increased during the same period.
 
 **Likely cause:**
 - Cloud Run instance saturation or asyncio event-loop lag during traffic surge
@@ -18,7 +16,7 @@ This alert triggers when the Cloud Run 5xx response rate or the feed render fail
 **Steps to Investigate:**
 1. Check Cloud Run logs in GCP Log Explorer:
    - Filter: `resource.type="cloud_run_revision" AND resource.labels.service_name="greenearth-api-prod" AND severity>=ERROR`
-   - Look for recurring exception stack traces or panics.
+   - Look for recurring exceptions and correlate them with 5xx responses and revision changes.
 2. Inspect the API Bottleneck Dashboard (Monitoring → Dashboards → `greenearth-api-prod`):
    - **Row 1 (User Experience)**: Check "Failure, degradation and 5xx rate (% of renders)" to determine the exact failure class.
    - **Row 2 & 3 (Dependencies)**: Check "Dependency failures per minute by cause" and "Concurrent outbound requests in flight vs pool cap" (detects if ES client or HTTP client connection pool is saturated).
@@ -33,4 +31,4 @@ This alert triggers when the Cloud Run 5xx response rate or the feed render fail
    ```
 
 **Recover:**
-The 5xx and failure rate drops below 1% for at least 10 minutes under continuous traffic. Ensure connection pools have cleared and downstream latencies have returned to baseline.
+Confirm that the Cloud Run 5xx rate stays below 1% under normal traffic and the incident closes. Check that connection pools and downstream latencies have returned to baseline.
