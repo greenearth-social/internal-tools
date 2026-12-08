@@ -48,8 +48,9 @@ services:
 
   # Apply the schemas from the bridg-eu checkout on every `devctl up`,
   # including existing volumes: the graph ingester's migrations (graph.*, what
-  # the DA pipeline reads), then the serving table. All of it is idempotent
-  # and preserves rows. One database holds both, as on UpCloud. The ingester
+  # the DA pipeline reads), then the Diverse Approval tables (db/*_da_*.sql:
+  # the serving table, its columns, and the users' exclusions), in number
+  # order. All of it is idempotent and preserves rows. One database holds both, as on UpCloud. The ingester
   # records the migrations it applied in graph.schema_migrations; these don't,
   # which is harmless because each one is IF NOT EXISTS.
   bridgeu-db-init:
@@ -63,7 +64,7 @@ services:
       - -c
       - |
         set -e
-        set -- /graph-migrations/*.sql /schema/001_da_post_scores.sql
+        set -- /graph-migrations/*.sql /schema/*_da_*.sql
         exec psql -X --set=ON_ERROR_STOP=1 --single-transaction \
           --dbname='postgresql://bridgeu:bridgeu@bridgeu-postgres:5432/bridgeu?sslmode=disable' \
           $(printf -- '--file=%s ' "$@")

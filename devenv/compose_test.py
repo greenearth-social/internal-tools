@@ -131,10 +131,10 @@ def test_bridgeu_schema_init_applies_the_checkout_sql_to_the_local_database():
         "${GE_DEV_REPO_ROOT:-../..}/bridg-eu/graph/internal/store/migrations:/graph-migrations:ro",
     ]
     assert "env_file" not in init
-    # The graph migrations in order, then the serving table, in one transaction.
+    # The graph migrations in order, then the DA tables, in one transaction.
     script = init["command"][-1]
     assert init["command"][:2] == ["sh", "-c"]
-    assert "set -- /graph-migrations/*.sql /schema/001_da_post_scores.sql" in script
+    assert "set -- /graph-migrations/*.sql /schema/*_da_*.sql" in script
     assert "--single-transaction" in script
     assert "--set=ON_ERROR_STOP=1" in script
     assert "postgresql://bridgeu:bridgeu@bridgeu-postgres:5432/bridgeu?sslmode=disable" in script

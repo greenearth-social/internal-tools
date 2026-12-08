@@ -1003,7 +1003,8 @@ username, and password all `bridgeu`. `devctl setup` pulls PostgreSQL. Each
 `devctl up` waits for the database to be healthy, then runs `bridgeu-db-init`
 to apply the graph ingester's migrations
 (`bridg-eu/graph/internal/store/migrations/*.sql`, the `graph.*` tables) and
-`bridg-eu/db/001_da_post_scores.sql` before starting the APIs, in one
+the Diverse Approval tables, `bridg-eu/db/*_da_*.sql` (the serving table
+`da_post_scores` and the users' exclusions), before starting the APIs, in one
 transaction. The definitions live in the BridgEU checkout; applying them again
 preserves existing rows. A SQL error stops startup before the APIs are started.
 
