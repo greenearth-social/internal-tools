@@ -83,7 +83,15 @@ devctl test bridgeu
 devctl exec bridgeu-api pipenv run pyright
 devctl restart bridgeu-api      # after editing bridg-eu code
 devctl exec bridgeu-postgres psql -U bridgeu -d bridgeu
+devctl migrate                  # apply new bridg-eu/db migrations, e.g. after a pull
 ```
+
+BridgEU's database gets every migration (`bridg-eu/db/*.sql`) and production's
+logins on each `devctl up`: bridgeu-api connects as the owner `bridgeu`, and
+its settings pool as `bridgeu_settings`, which reaches only `feed_settings`. A
+pull that brings a new migration doesn't need an `up`: `devctl migrate` applies
+it to the running database (`--check` only lists what's pending; `doctor` and
+`pull` mention it too).
 
 `devctl seed` also loads the fixture's BridgEU social graph into `graph.*`
 and runs the Diverse Approval pipeline on it (snapshot, community fit, score

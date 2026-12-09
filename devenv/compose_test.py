@@ -129,15 +129,38 @@ def test_bridgeu_schema_init_applies_the_checkout_sql_to_the_local_database():
     assert init["volumes"] == [
         "${GE_DEV_REPO_ROOT:-../..}/bridg-eu/db:/schema:ro",
         "${GE_DEV_REPO_ROOT:-../..}/bridg-eu/graph/internal/store/migrations:/graph-migrations:ro",
+        "./bridgeu-db-init:/db-init:ro",
     ]
     assert "env_file" not in init
-    # The graph migrations in order, then BridgEU's migrations, in one transaction.
-    script = init["command"][-1]
-    assert init["command"][:2] == ["sh", "-c"]
+    assert init["command"] == ["sh", "/db-init/init.sh"]
+    # The graph migrations in order, then BridgEU's migrations, the logins, and
+    # the record `devctl migrate` reads, in one transaction.
+    script = (DEVENV_DIR / "bridgeu-db-init" / "init.sh").read_text()
     assert "set -- /graph-migrations/*.sql /schema/*.sql" in script
+    assert '--file=/db-init/logins.sql --file="$record"' in script
+    assert "devenv.schema_migrations" in script
     assert "--single-transaction" in script
     assert "--set=ON_ERROR_STOP=1" in script
     assert "postgresql://bridgeu:bridgeu@bridgeu-postgres:5432/bridgeu?sslmode=disable" in script
+
+
+def test_bridgeu_api_reaches_settings_through_the_settings_login_alone():
+    services = yaml.safe_load(BRIDGEU_COMPOSE_FILE.read_text())["services"]
+    env = services["bridgeu-api"]["environment"]
+    assert (
+        "BRIDGEU_SETTINGS_DATABASE_URL=postgresql://bridgeu_settings:bridgeu_settings"
+        "@bridgeu-postgres:5432/bridgeu?sslmode=disable"
+    ) in env
+    # The integration tests CI runs, against this instance's own database.
+    assert (
+        "BRIDGEU_TEST_DATABASE_URL=postgresql://bridgeu:bridgeu@bridgeu-postgres:5432/bridgeu"
+        "?sslmode=disable"
+    ) in env
+    logins = (DEVENV_DIR / "bridgeu-db-init" / "logins.sql").read_text()
+    assert "CREATE ROLE bridgeu_settings LOGIN PASSWORD 'bridgeu_settings'" in logins
+    assert (
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON public.feed_settings TO bridgeu_settings" in logins
+    )
 
 
 def test_bridgeu_da_pipeline_builds_the_checkout_image_and_writes_only_local_stores():

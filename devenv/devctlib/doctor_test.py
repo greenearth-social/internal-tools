@@ -81,3 +81,15 @@ def test_bridgeu_data_check(tmp_path, capsys, row, expected):
     ctx = make_ctx(tmp_path, runner=FakeRunner(lambda argv: row if "psql" in argv else None))
     doctor.check_bridgeu_data(ctx, doctor.Report())
     assert expected in capsys.readouterr().out
+
+
+def test_bridgeu_migrations_check(tmp_path, capsys, monkeypatch):
+    pending = ["db/004_da_post_scores_n_communities.sql"]
+    monkeypatch.setattr(doctor, "pending_migrations", lambda ctx: pending)
+    doctor.check_bridgeu_migrations(make_ctx(tmp_path), doctor.Report())
+    out = capsys.readouterr().out
+    assert "1 BridgEU migration(s) not applied: db/004" in out and "devctl migrate" in out
+
+    pending = []
+    doctor.check_bridgeu_migrations(make_ctx(tmp_path), doctor.Report())
+    assert "every migration in the checkout" in capsys.readouterr().out

@@ -1001,15 +1001,38 @@ curl http://127.0.0.1:8400/health
 `bridgeu-postgres` runs PostgreSQL 18 on the `bridgeu` network, with database,
 username, and password all `bridgeu`. `devctl setup` pulls PostgreSQL. Each
 `devctl up` waits for the database to be healthy, then runs `bridgeu-db-init`
-to apply the graph ingester's migrations
-(`bridg-eu/graph/internal/store/migrations/*.sql`, the `graph.*` tables) and
-BridgEU's own migrations, `bridg-eu/db/*.sql` in number order, as in
-production, before starting the APIs, in one transaction. The definitions live in the BridgEU checkout; applying them again
-preserves existing rows. A SQL error stops startup before the APIs are started.
+(`bridgeu-db-init/init.sh`) before starting the APIs, in one transaction:
 
-`bridgeu-api` receives `BRIDGEU_DATABASE_URL` pointing at this instance's
-local database. This overrides any value in the checkout's `.env` and stays
-local even with `--live mysky`.
+1. the graph ingester's migrations
+   (`bridg-eu/graph/internal/store/migrations/*.sql`, the `graph.*` tables);
+2. BridgEU's own migrations, `bridg-eu/db/*.sql`, in number order, as in
+   production;
+3. the logins production has beside the owner (`bridgeu-db-init/logins.sql`):
+   `bridgeu_settings`, which can only read and write `feed_settings`;
+4. a record of each migration file applied, with its hash, in
+   `devenv.schema_migrations`.
+
+The definitions live in the BridgEU checkout; applying them again preserves
+existing rows. A SQL error stops startup before the APIs are started.
+
+`bridgeu-api` connects as production does: `BRIDGEU_DATABASE_URL` as the owner
+`bridgeu`, and `BRIDGEU_SETTINGS_DATABASE_URL` (users' feed settings) as
+`bridgeu_settings`. Both point at this instance's local database, override any
+value in the checkout's `.env`, and stay local even with `--live mysky`.
+`BRIDGEU_TEST_DATABASE_URL` points bridg-eu's Postgres integration tests,
+which CI runs and which work only in session-temporary tables, at the same
+database, so `devctl test bridgeu` runs them too.
+
+#### Migrations after a pull
+
+A `git pull` of bridg-eu can bring new migrations, or change one on a branch.
+`devctl migrate` applies them to the running database without restarting the
+stack; `devctl migrate --check` lists them and exits 1 if there are any. A
+migration is pending when the checkout has a file `devenv.schema_migrations`
+doesn't, or one whose hash changed. `devctl pull` and `devctl doctor` name the
+pending ones. Since every migration is idempotent, applying runs all of them,
+as `up` does. Restart what uses the new schema afterwards (`devctl restart
+bridgeu-api`); bridgeu-api doesn't reload pulled code on its own either.
 
 The default host address is `127.0.0.1:55432`; override its base port with
 `GE_DEV_PORT_BRIDGEU_POSTGRES`. BridgEU containers use

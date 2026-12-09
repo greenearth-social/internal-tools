@@ -46,33 +46,25 @@ services:
       timeout: 3s
       retries: 20
 
-  # Apply the schemas from the bridg-eu checkout on every `devctl up`,
-  # including existing volumes: the graph ingester's migrations (graph.*, what
-  # the DA pipeline reads), then BridgEU's own migrations (db/*.sql), in
-  # number order, as in production. All of it is idempotent and preserves
-  # rows. One database holds both, as on UpCloud. The ingester
-  # records the migrations it applied in graph.schema_migrations; these don't,
-  # which is harmless because each one is IF NOT EXISTS.
+  # Apply the schemas from the bridg-eu checkout on every `devctl up`, and on
+  # `devctl migrate` while the stack runs, including existing volumes: the
+  # graph ingester's migrations, BridgEU's own (db/*.sql, as in production),
+  # and production's settings login. All of it is idempotent and preserves
+  # rows. One database holds both, as on UpCloud. bridgeu-db-init/init.sh
+  # records what it applied, for `devctl migrate --check`.
   bridgeu-db-init:
     image: postgres:18
     profiles: ["tools"]
     depends_on:
       bridgeu-postgres:
         condition: service_healthy
-    command:
-      - sh
-      - -c
-      - |
-        set -e
-        set -- /graph-migrations/*.sql /schema/*.sql
-        exec psql -X --set=ON_ERROR_STOP=1 --single-transaction \
-          --dbname='postgresql://bridgeu:bridgeu@bridgeu-postgres:5432/bridgeu?sslmode=disable' \
-          $(printf -- '--file=%s ' "$@")
+    command: ["sh", "/db-init/init.sh"]
     networks:
       - bridgeu
     volumes:
       - ${GE_DEV_REPO_ROOT:-../..}/bridg-eu/db:/schema:ro
       - ${GE_DEV_REPO_ROOT:-../..}/bridg-eu/graph/internal/store/migrations:/graph-migrations:ro
+      - ./bridgeu-db-init:/db-init:ro
 
   # Reuse the API's dev runner and psycopg dependency, like seed-firestore-users
   # does for mysky. The loader has a fixed local DSN and only replaces DA rows.
@@ -170,6 +162,13 @@ services:
       # Always use this instance's local database, even if the checkout's
       # .env points at production or mysky is running in live mode.
       - BRIDGEU_DATABASE_URL=postgresql://bridgeu:bridgeu@bridgeu-postgres:5432/bridgeu?sslmode=disable
+      # Users' feed settings, through the login production uses for them,
+      # which reaches only feed_settings (bridgeu-db-init/logins.sql).
+      - BRIDGEU_SETTINGS_DATABASE_URL=postgresql://bridgeu_settings:bridgeu_settings@bridgeu-postgres:5432/bridgeu?sslmode=disable
+      # bridg-eu's Postgres integration tests, which CI runs and which skip
+      # without it. They work only in session-temporary tables (pg_temp), so
+      # this instance's own database is safe to run them in.
+      - BRIDGEU_TEST_DATABASE_URL=postgresql://bridgeu:bridgeu@bridgeu-postgres:5432/bridgeu?sslmode=disable
       # did:web:localhost, like the mysky api's local default. Nothing here
       # publishes feed records, so the publisher is a well-formed placeholder.
       - BRIDGEU_HOSTNAME=${GE_DEV_BRIDGEU_HOSTNAME:-localhost}

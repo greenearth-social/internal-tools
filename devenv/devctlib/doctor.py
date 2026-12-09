@@ -29,6 +29,7 @@ from .es import (
     share_es,
 )
 from .instance import missing_repos
+from .migrations import pending_migrations
 
 
 class Report:
@@ -208,6 +209,7 @@ def check_data(ctx: Ctx, report: Report) -> None:
     if service_running(ctx, "bridgeu-api"):
         check_answering(ctx, report, "bridgeu-api", ctx.port("BRIDGEU_API"))
     if service_running(ctx, "bridgeu-postgres"):
+        check_bridgeu_migrations(ctx, report)
         check_bridgeu_data(ctx, report)
 
 
@@ -218,6 +220,17 @@ BRIDGEU_DATA_SQL = (
     " (SELECT coalesce(floor(extract(epoch FROM now() - max(created_at)) / 3600), -1)"
     " FROM da_post_scores)"
 )
+
+
+def check_bridgeu_migrations(ctx: Ctx, report: Report) -> None:
+    pending = pending_migrations(ctx)
+    if pending:
+        report.warn(
+            f"{len(pending)} BridgEU migration(s) not applied: {', '.join(pending)}",
+            "devctl migrate",
+        )
+    else:
+        report.ok("BridgEU's database has every migration in the checkout")
 
 
 def check_bridgeu_data(ctx: Ctx, report: Report) -> None:
