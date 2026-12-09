@@ -123,6 +123,8 @@ out of the blast radius of an enthusiastic test suite.
 The shape that works, and that the skill teaches:
 
 1. `devctl status` / `devctl ls` — see what exists before creating anything.
+   After `devctl pull`, apply any BridgEU database migrations it names with
+   `devctl migrate` (no restart of the stack; `--check` only lists them).
 2. Edit code on the host → `devctl restart <service>` (deliberate restarts
    beat `--watch`, which can reload the service mid-request under the agent).
 3. `devctl test <repo>` for the suite, `devctl exec` for one file or a

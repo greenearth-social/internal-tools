@@ -35,6 +35,12 @@ def commit(path, name):
     git(path, "commit", "-q", "-m", name)
 
 
+@pytest.fixture(autouse=True)
+def no_stack(monkeypatch):
+    """These tests run real git, never docker: no instance is running."""
+    monkeypatch.setattr(pull, "service_running", lambda ctx, service: False)
+
+
 @pytest.fixture
 def root(tmp_path):
     """Repos in each state pull has to tell apart, cloned from local remotes."""
@@ -104,3 +110,17 @@ def test_a_failed_fetch_exits_nonzero(tmp_path, root, capsys):
 def test_pull_arguments(tmp_path, args, message):
     with pytest.raises(Die, match=message):
         pull.cmd_pull(make_ctx(tmp_path), args)
+
+
+def test_pull_names_migrations_the_running_instance_lacks(tmp_path, root, capsys, monkeypatch):
+    monkeypatch.setattr(pull, "service_running", lambda ctx, service: True)
+    monkeypatch.setattr(pull, "pending_migrations", lambda ctx: ["db/004_x.sql"])
+    ctx = make_ctx(tmp_path, env={**GIT_ENV, "GE_DEV_REPO_ROOT": str(root)}, runner=Runner())
+    pull.cmd_pull(ctx, [])
+    out = capsys.readouterr().out
+    assert "BridgEU migrations not applied: db/004_x.sql" in out
+    assert "devctl migrate" in out
+
+    # Another root's migrations aren't the running instance's.
+    pull.cmd_pull(ctx, ["--repo-root", str(tmp_path / "remotes")])
+    assert "migrations not applied" not in capsys.readouterr().out

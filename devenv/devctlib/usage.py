@@ -33,6 +33,8 @@ Run the stack:
   seed             load fixtures: rebase timestamps, ingest posts, load likes;
                    for BridgEU, load the graph and run the DA pipeline
   restart <svc>    recreate one service, picking up code and config changes
+  migrate          apply BridgEU's new database migrations (after a pull) to the
+                   running stack; up applies them too (--check only lists them)
   down             stop containers (data volumes survive)
   nuke             stop and delete everything (volumes, minted keys, seed state)
 
@@ -55,7 +57,7 @@ Work with it:
   logs [svc...]    print recent logs and exit (-t follows instead)
   pull             fetch + fast-forward every sibling checkout (bridg-eu too) and
                    flag any on a branch other than main (--repo-root <dir> for
-                   another copy)
+                   another copy); names BridgEU migrations still to apply
 
 Serve on real Bluesky or Eurosky (opt-in; ngrok runs as a container — just an authtoken):
   bsky up          tunnel this env to Bluesky and publish its feeds; the same

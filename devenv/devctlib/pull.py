@@ -15,8 +15,10 @@ import os
 import shutil
 from pathlib import Path
 
-from .bridgeu import BRIDGEU_REPO
+from .bridgeu import BRIDGEU_REPO, have_bridgeu
+from .compose import service_running
 from .ctx import Ctx, die
+from .migrations import pending_migrations
 
 REPOS = (
     "api",
@@ -99,5 +101,21 @@ def cmd_pull(ctx: Ctx, args: list[str]) -> None:
     if root != ctx.default_repo_root:
         print()
         print(f"(repo root: {root})")
+    note_pending_migrations(ctx, root)
     if failed:
         raise SystemExit(1)
+
+
+def note_pending_migrations(ctx: Ctx, root: Path) -> None:
+    """Name the BridgEU migrations a pull brought that the running instance
+    hasn't applied. Only for the instance mounting these checkouts: another
+    root's migrations aren't what its database runs."""
+    if root != ctx.repo_root or not have_bridgeu(ctx):
+        return
+    if not service_running(ctx, "bridgeu-postgres"):
+        return
+    pending = pending_migrations(ctx)
+    if pending:
+        print()
+        print(f"BridgEU migrations not applied{ctx.label()}: {', '.join(pending)}")
+        print("  apply them with: devctl migrate")
