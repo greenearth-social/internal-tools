@@ -124,6 +124,15 @@ its own cluster (`devctl up --name <n> --dedicated-es`) if your work is
 about seeding itself. If the sharer's api can't reach the owner, the owner
 isn't up: `devctl up`.
 
+## A BridgEU feed errors with "column ... does not exist" (or "relation") after a pull <a name="migrations"></a>
+
+The pull brought a database migration (`bridg-eu/db/*.sql`) the running
+instance hasn't applied; `devctl up` applies them, but nothing does between
+`up`s. `devctl migrate --check` lists what's pending (`doctor` and `pull`
+name it too); `devctl migrate` applies it to the running database, then
+`devctl restart bridgeu-api` picks up the pulled code. A migration edited
+since it was applied, say on a branch, counts as pending again.
+
 ## Signed out of the frontend after changing the app origin
 
 Any origin change (say, pointing `GE_DEV_APP_ORIGIN` at a tunnel for OAuth
