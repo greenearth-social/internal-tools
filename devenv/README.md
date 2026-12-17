@@ -1054,6 +1054,38 @@ DuckLake path don't run here yet (#117, #118).
 Instances sharing Elasticsearch still cannot run `devctl seed`; use a
 dedicated-ES instance to seed both its posts and its own DA table together.
 
+#### Importing a production DA snapshot
+
+Export the complete serving table from a machine that can reach production
+Postgres, using your read-only connection. Keep all rows: the viral ceiling is
+computed over this pool before the feed's post-age filter is applied.
+
+```bash
+psql "$BRIDGEU_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+  -c 'COPY (SELECT post_uri, score, created_at, n_communities FROM public.da_post_scores) TO STDOUT WITH (FORMAT csv, HEADER)' \
+  > da_post_scores.csv
+```
+
+Copy the CSV to your development machine, then, from `devenv/` with the target
+environment running:
+
+```bash
+./devctl load-da-scores /path/to/da_post_scores.csv
+./devctl --name da-follow-study load-da-scores /path/to/da_post_scores.csv
+```
+
+Choose the command for your instance. The import replaces only its local
+`public.da_post_scores`, preserving scores, timestamps and nullable
+`n_communities`. It requires the four-column header in the export's order and
+runs in one transaction; an invalid row or header leaves the previous table
+intact. No fixture manifest or timestamp rebasing is involved. A later
+`devctl seed` or DA score job replaces this snapshot.
+
+Use a recent snapshot and matching posts (for example, read-only live ES): the
+feed's age filter still applies, and MySky drops posts absent from its index.
+After replacing scores, restart `bridgeu-api` if you need its cached viral
+ceiling refreshed immediately; otherwise it refreshes within 15 minutes.
+
 ### BridgEU Diverse Approval pipeline
 
 `bridgeu-da-pipeline` runs BridgEU's DA jobs (`bridg-eu/algo/pipeline`), which

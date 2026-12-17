@@ -48,6 +48,8 @@ Work with it:
   da-pipeline <job> [flags]
                    run a BridgEU Diverse Approval job: snapshot, fit (communities),
                    score (into da_post_scores); --help lists them all
+  load-da-scores <snapshot.csv>
+                   replace local DA scores from a production serving-table export
   es <path>        query this instance's Elasticsearch (read-only key, e.g.
                    devctl es /posts/_count)
   login [did]      print a sign-in URL for the frontend as the seeded persona

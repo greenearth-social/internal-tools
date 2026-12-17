@@ -6,6 +6,8 @@ it. Its services run when it's there and are skipped, with a note, when not.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from .compose import compose
 from .ctx import Ctx, die
 
@@ -91,3 +93,36 @@ def cmd_da_pipeline(ctx: Ctx, args: list[str]) -> None:
     else:
         argv = ["-m", "pipeline", *args]
     compose(ctx, "run", "--rm", "bridgeu-da-pipeline", "python", *argv)
+
+
+def cmd_load_da_scores(ctx: Ctx, args: list[str]) -> None:
+    """Replace local serving scores from a CSV snapshot, preserving its timestamps."""
+    if len(args) != 1:
+        die("usage: devctl load-da-scores <snapshot.csv>")
+    try:
+        snapshot = Path(args[0]).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        die(f"couldn't read DA snapshot: {exc}")
+    if not snapshot.strip():
+        die("DA snapshot is empty; expected a CSV with a header")
+
+    # Run inside this instance's Postgres and pin the connection to loopback.
+    # HEADER MATCH checks column names/order; a failed COPY rolls back the TRUNCATE.
+    compose(
+        ctx,
+        "exec",
+        "-T",
+        "bridgeu-postgres",
+        "psql",
+        "-X",
+        "postgresql://bridgeu:bridgeu@127.0.0.1:5432/bridgeu?sslmode=disable",
+        "--single-transaction",
+        "--set",
+        "ON_ERROR_STOP=1",
+        "--command",
+        "TRUNCATE public.da_post_scores",
+        "--command",
+        r"\copy public.da_post_scores (post_uri, score, created_at, n_communities) "
+        "FROM STDIN WITH (FORMAT csv, HEADER MATCH)",
+        input=snapshot,
+    )

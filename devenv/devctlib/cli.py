@@ -71,6 +71,7 @@ COMMANDS: dict[str, Command] = {
     "bsky": Command(bsky.cmd_bsky),
     "eurosky": Command(eurosky.cmd_eurosky),
     "da-pipeline": Command(bridgeu.cmd_da_pipeline, passthrough=True),
+    "load-da-scores": Command(bridgeu.cmd_load_da_scores),
 }
 
 
