@@ -43,6 +43,10 @@ separately — and every capability below comes with it:
 }
 ```
 
+`devctl` is a Python program with a virtualenv of its own, which its first
+run creates (installing from PyPI). A sandbox without network access should
+have it run once beforehand — any command will do, e.g. `devctl help`.
+
 With that one allowance an agent can run every repo's tests
 (`devctl test`), run anything inside a service (`devctl exec api pipenv run
 pytest -k ...`), read logs, query Elasticsearch (read-only key), render
@@ -119,6 +123,8 @@ out of the blast radius of an enthusiastic test suite.
 The shape that works, and that the skill teaches:
 
 1. `devctl status` / `devctl ls` — see what exists before creating anything.
+   After `devctl pull`, apply any BridgEU database migrations it names with
+   `devctl migrate` (no restart of the stack; `--check` only lists them).
 2. Edit code on the host → `devctl restart <service>` (deliberate restarts
    beat `--watch`, which can reload the service mid-request under the agent).
 3. `devctl test <repo>` for the suite, `devctl exec` for one file or a

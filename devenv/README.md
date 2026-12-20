@@ -12,9 +12,14 @@ Code stays on your host filesystem: the sibling `api` and `ingex` checkouts are
 bind-mounted into containers, so you edit with your normal editor and commit
 with your normal git, while everything executes inside containers.
 
+When [bridg-eu](https://github.com/eurosky-social/bridg-eu) is checked out
+alongside them, the same project also runs the BridgEU services, walled off
+from everything except the api — see [BridgEU](#bridgeu).
+
 ## Prerequisites
 
 - Docker (with Compose v2)
+- Python 3.13+ for `devctl` itself (see [Working on devctl](#working-on-devctl))
 - The sibling repos checked out next to this one (`devctl` verifies this):
 
 ```text
@@ -96,13 +101,13 @@ runs through `devctl`.
 with no argument:
 
 ```bash
-./devctl test               # api, inference, ingex, frontend
+./devctl test               # api, inference, ingex, frontend, bridgeu, bridgeu-da
 ./devctl test api           # one repo
 ./devctl test ingex         # Go tests, in a throwaway container — no stack needed
 ```
 
-`api`, `inference` and `frontend` run in the live containers (so the stack has
-to be up); `ingex` gets an ephemeral Go container over the same bind-mounted
+`api`, `inference`, `frontend` and `bridgeu` run in the live containers (so the
+stack has to be up); `ingex` gets an ephemeral Go container over the same bind-mounted
 source the ingest uses. It exits nonzero and names the suite if anything fails.
 
 For anything finer — a single file, a `-k` filter, a linter, a one-off script —
@@ -306,15 +311,18 @@ during the captured window, which is never us — so signing into the frontend
 as *yourself* (real Bluesky auth, via `devctl tunnel`) used to land on a user
 the fixture had never heard of, and the feed came back empty.
 
-`fixtures/dev_users.json` is the checked-in list of the team's own accounts.
+The team's own accounts are listed in the api repo, in
+`api/src/app/internal_users.json`. It is the one list of team accounts: the api
+also uses it to target feature flags at the team. The generator reads it from
+the api checkout next to internal-tools.
 Generation pulls each one's real like history into the sample, over a 30-day
 lookback rather than the 48-hour sample window, because ordinary accounts
 don't like enough in two days to feed the user tower. The manifest's
 `dev_users` block records how many likes each account contributed, so
 "my feed is empty" has an answer you can look up.
 
-To add someone, append `{"handle": "...", "owner": "..."}` — the generator
-resolves the DID and prints it to paste back in — and regenerate the fixture.
+To add someone, add an entry with their DID to that file in an api PR (its note
+says how to resolve a handle), then regenerate the fixture.
 Accounts with no likes in the lookback get a warning at generation time; the
 fix for those is to go like some posts, not to change the generator.
 `--no-dev-users` opts out entirely.
@@ -332,6 +340,65 @@ needed. Output goes to `fixtures/data/` (gitignored).
 The full procedure — generating, sanity-checking, and publishing a fixture
 for the team — is in [docs/runbooks.md](docs/runbooks.md).
 
+### BridgEU social graph
+
+BridgEU's Diverse Approval (DA) pipeline fits communities on the follow graph
+and scores posts by which communities liked them, so the fixture also carries
+a graph over its own posts: `graph_actors.jsonl.gz`, `graph_follows.jsonl.gz`
+and `graph_likes.jsonl.gz`, recorded in the manifest's `graph` block. `devctl
+seed` loads it and runs the real pipeline on it (see [the DA
+pipeline](#bridgeu-diverse-approval-pipeline)).
+
+By default it comes from **prod BridgEU's graph database**: every live like on
+the fixture's posts in the fixture window (from far more likers than the ES
+cohort, capped at `--max-likers`, 20,000 most active by default; the cohort and
+dev users always stay), and the follows among those likers and the posts'
+authors. That needs a read-only URL for it in `--graph-url` or
+`GE_GRAPH_DATABASE_URL`, and `psql` on your PATH; `generate_sample.py` checks
+for the URL before its long ES run. The graph only has likes since its
+ingester started (2026-11-15), so a fixture window before that has no graph
+likes to find.
+
+**No prod graph access?** `--graph-source synthetic` plants communities
+instead (`--communities`, default 8) over the fixture's post authors, the
+cohort and `--synthetic-likers` invented accounts (default 3,000): follows
+mostly within a community, likes mostly on posts by the liker's community. The
+fit at seed time should recover roughly that structure. `--source
+megastream-files` always uses it. Note that the published fixture already
+carries the real graph, so you only need this when generating one yourself.
+
+To add or replace the graph of an existing fixture, run from `devenv/`:
+
+```bash
+python3 fixtures/generate_graph.py fixtures/data --graph-url "$GE_GRAPH_DATABASE_URL"
+python3 fixtures/generate_graph.py fixtures/data --source synthetic --seed 42
+```
+
+### Synthetic Diverse Approval scores
+
+Both source modes also write `da_post_scores.jsonl.gz`: one row per unique
+fixture post, with `post_uri`, a random `score` between 0 and 1, and the post's
+original `created_at`, normalized to UTC seconds as ES ingestion does.
+These scores are synthetic test data, not calculated
+from the social graph. Seeding uses them only for a fixture without a graph. The same posts and `--seed` produce the same scores;
+the default seed is 42. The manifest's `diverse_approval` block records the
+source, seed, filename, and count.
+
+To add or regenerate scores for an existing downloaded fixture without
+fetching posts again, run from `devenv/`:
+
+```bash
+python3 fixtures/generate_da_scores.py fixtures/data --seed 42
+```
+
+The sidecar is included automatically when the fixture directory is published
+and fetched through the existing archive. Fetching replaces `fixtures/data/`,
+so local scores are replaced by the downloaded bundle too.
+
+With `bridg-eu` checked out, `./devctl seed` loads these scores into the local
+Postgres database. It shifts `created_at` by the same delta as the
+Elasticsearch posts, leaving URIs and scores unchanged.
+
 ## Models
 
 The environment runs the real `inference-service` from your checkout, serving
@@ -348,9 +415,9 @@ with a fake, and ranking adds ~90ms to a ~700ms feed request.
 `megastream_ingest` computes each post's `ge_post_embedding` by calling the
 inference service at seed time, and the api's `two_tower` generator runs kNN
 over that field *filtered by the model UUID that produced it*. Change the
-models and the seeded embeddings no longer match: the feed comes back thin
-rather than wrong, which is the safe failure but an easy one to misread. **Any
-model change needs a re-seed.**
+post tower and the seeded embeddings no longer match: the feed comes back thin
+rather than wrong, which is the safe failure but an easy one to misread. **A
+post-tower change needs a re-seed.** A compatible ranker-only change does not.
 
 `devctl` also compares the model bundle's `manifest.json` against the fixture's
 before `up` and `seed`, and refuses to run if the content encoder or its
@@ -367,7 +434,8 @@ fresh clone should need no Google account. The bundle lands in `models/data/`
 maps, and serving manifests rewritten to local paths. inference-service then
 loads plain files: no GCS, no ClearML, no network.
 
-Unlike the fixture, the model release is **pinned** — `MODELS_TAG` in `devctl`,
+Unlike the fixture, the model release is **pinned** — `MODELS_TAG` in
+[`devctlib/assets.py`](devctlib/assets.py),
 overridable with `GE_DEV_MODELS_TAG`. The tag names the two training runs it
 holds (`models-<two-tower>-<ranker>`), so it says what's in it and re-publishing
 the same artifacts is idempotent.
@@ -375,6 +443,50 @@ the same artifacts is idempotent.
 Maintainers publish a new bundle with `models/publish_models.sh` and move the
 pin — the procedure, including the `max_history_len` check that fails silently
 when skipped, is in [docs/runbooks.md](docs/runbooks.md).
+
+### Select a local ranker from GCS
+
+Use a specific training-run directory or its serving-manifest URI:
+
+```bash
+./devctl use-ranker "gs://bucket/Engagement Prediction/train_bst-ranker.<task-id>"
+./devctl use-ranker "gs://bucket/path/to/run/artifacts/ranker_serving_manifest/ranker_serving_manifest.json"
+```
+
+This needs `gcloud` authenticated with read access to the artifacts. It downloads
+the TorchScript ranker and matching author map, rewrites paths for the container,
+and selects the model for this instance. It works before the dev environment has
+ever started and never calls Docker, starts a service, or restarts one. Bucket-wide
+selection is not supported; provide the exact run or manifest.
+
+The next `./devctl up` uses the selected model for local inference. If inference
+is already running, it keeps serving its loaded model until you explicitly run
+`./devctl restart inference`. Loading the weights and checking predictions still
+require a running inference service; preparation checks the published metadata.
+With `--live inference`, the selection is saved for later local use and does not
+change the deployed service.
+
+The run must include `bst_model_config/model_config.json`, from which the command
+reads `max_history_len` and checks the content encoder, dimensions, and supported
+ranker features. Selection fails if the configuration is missing or the history
+length is missing or is not a positive integer, leaving the previous selection
+unchanged.
+
+The override and downloaded artifacts live under the instance's gitignored
+`.runtime/` directory (`.runtime.<name>/` with `--name`). They survive
+`fetch-models`; the bundle's two towers stay selected. Compatibility is checked
+again before `up`, `seed`, and `restart inference`, including when the bundle or
+fixture was downloaded after selecting the ranker. `nuke` removes the override
+with the instance's other runtime state. To return to the ranker configured by
+the downloaded bundle:
+
+```bash
+./devctl use-ranker --reset
+```
+
+Reset also only updates the selection; apply it on the next start or explicit
+restart. Previously downloaded rankers remain on disk so running containers keep
+their mounted files.
 
 ## Live ingestion (optional)
 
@@ -424,6 +536,7 @@ chasing:
 ./devctl up --live inference                # deployed inference-service
 ./devctl up --live es,inference             # several at once
 ./devctl up --live inference --live-env prod
+./devctl up --live mysky --live-env prod    # BridgEU calls the prod mysky api
 ```
 
 `--live-env` picks stage (default) or prod; `devctl` knows the endpoints, so
@@ -435,12 +548,22 @@ you don't have to. Each service needs its key in `devenv.local.env`
 | `es` | `GE_DEV_ES_API_KEY` | must be read-only; this is enforced |
 | `inference` | `GE_DEV_INFERENCE_API_KEY` | |
 | `perspective` | `GE_PERSPECTIVE_API_KEY` | real quota, be careful |
+| `mysky` | `GE_DEV_MYSKY_API_KEY` | for `bridgeu-api`, see [BridgEU](#bridgeu); prod only unless `GE_DEV_BRIDGEU_MYSKY_API_URL` is set |
 
 `devctl up` checks each one is reachable and the key works before starting
 anything, so a bad key fails immediately instead of becoming a 500 in a
 container log. Set `GE_DEV_LIVE=inference` in `devenv.local.env` to make a
 choice stick without passing `--live` every time; otherwise a bare `devctl up`
 always returns to all-local.
+
+To enable the two-tower average-embedding prior, set
+`GE_DEV_AVERAGE_USER_EMBEDDING_URI` in `devenv.local.env` to an exact normalized
+version-1 artifact. A file inside the mounted API checkout is available at
+`/app/<relative path>`, for example
+`/app/outputs/average_user_embeddings/average_user_embedding_<run_id>.json`.
+Run `./devctl restart api` after changing it. Local files need no cloud credentials;
+the API loads once at startup, and an unavailable prior falls back to actual user
+embeddings (or no candidates when there is no usable history).
 
 ### What live mode will not do
 
@@ -517,8 +640,25 @@ it needs a public tunnel, not just a key.
    The seed then publishes and refreshes `posts_recent_quality`, the alias
    searched by two-tower retrieval. An empty, mapped quality index keeps this
    alias queryable even when no seeded posts qualify.
+5. **BridgEU** — when the `bridg-eu` checkout is present, reapplies its
+   schemas, then, for a fixture with a graph, loads the rebased graph into
+   `graph.*` and runs the DA pipeline's `snapshot`, `fit` and `score` jobs,
+   which replace `da_post_scores` (see [the DA
+   pipeline](#bridgeu-diverse-approval-pipeline)). For a fixture without a
+   graph it empties `graph.*` and **bridgeu-seed-da-scores** replaces
+   `da_post_scores` with the rebased synthetic `da_post_scores.jsonl.gz`
+   instead, using the API's Python dev runner and psycopg dependency. Either
+   way the connection targets this instance's local Postgres, including in
+   live mode.
 
 Fixture personas are also written to the Firestore emulator after rebasing.
+DA replacement is transactional: malformed rows, duplicate URIs, or a count
+mismatch roll back that load and preserve the previous scores. An older
+fixture with neither a DA file nor DA manifest metadata clears the DA table
+with a notice, so stale candidates don't refer to the previous ES fixture.
+A fixture that declares DA scores but is missing its file fails instead.
+Other Postgres tables are untouched. The whole ES/Firestore/Postgres seed
+pipeline is not a single transaction; fix a failed step and rerun `devctl seed`.
 
 A seeded window drifts stale as real time moves on: the api's recency windows
 are anchored to *now* (popularity looks back 24h), so from about a day after a
@@ -826,6 +966,233 @@ The whole api is reachable this way, as the old api tunnel was — handy for api
 development, not just for serving the feed. Everything it exposes is public
 while the session is up, so mind the security note above.
 
+## BridgEU
+
+BridgEU is a separate product with its own repo (`eurosky-social/bridg-eu`,
+private) and its own infrastructure: mysky runs on GCP, BridgEU on Hetzner.
+The two talk only through the mysky api, over HTTP with an API key. The dev
+environment keeps that boundary instead of flattening it:
+
+- BridgEU's services are defined in `docker-compose.bridgeu.yml`, which devctl
+  layers onto the main file — one compose project, so `up`, `down`, `logs`,
+  `status`, `nuke` and `--name` instances cover both.
+- They sit on their own `bridgeu` network. The mysky api is the only mysky
+  service that also joins it, as **`http://mysky-api:8000`**. Elasticsearch,
+  Firebase and the rest don't resolve from a BridgEU container at all, so code
+  that reaches past the api fails here the way it would in production.
+- Anything both sides run (e.g. a Jetstream follower built from the same
+  binary) runs twice, one service per side, each with its own side's stores.
+
+It's optional, because the repo is private to another org. With the checkout
+next to the others (`git clone git@github.com:eurosky-social/bridg-eu.git`),
+`devctl up` starts `bridgeu-api` and `bridgeu-postgres` too; without the
+checkout devctl notes it and runs mysky alone.
+
+The API lives in `bridg-eu/api/`; the container mounts the whole checkout at
+`/app` and runs commands from `/app/api`. Dependencies are cached in a named
+volume at `/app/api/.venv`. If you ran the API before it moved into `api/`,
+remove its old container and `bridgeu_api_venv` volume once, then start it
+again to recreate the environment. Virtualenv scripts embed their
+installation paths, so the old cache cannot be reused at the new location.
+
+```bash
+./devctl test bridgeu                                   # its pytest suite
+./devctl exec bridgeu-api pipenv run ruff check .
+./devctl exec bridgeu-api pipenv run pyright
+./devctl restart bridgeu-api                            # after editing (or up --watch)
+./devctl logs bridgeu-api
+curl http://127.0.0.1:8400/health
+```
+
+`bridgeu-api` answers as `did:web:localhost` with a placeholder publisher DID;
+`GE_DEV_BRIDGEU_HOSTNAME` and `GE_DEV_BRIDGEU_PUBLISHER_DID` in
+`devenv.local.env` override them.
+
+### BridgEU Postgres database
+
+`bridgeu-postgres` runs PostgreSQL 18 on the `bridgeu` network, with database,
+username, and password all `bridgeu`. `devctl setup` pulls PostgreSQL. Each
+`devctl up` waits for the database to be healthy, then runs `bridgeu-db-init`
+(`bridgeu-db-init/init.sh`) before starting the APIs, in one transaction:
+
+1. the graph ingester's migrations
+   (`bridg-eu/graph/internal/store/migrations/*.sql`, the `graph.*` tables);
+2. BridgEU's own migrations, `bridg-eu/db/*.sql`, in number order, as in
+   production;
+3. the logins production has beside the owner (`bridgeu-db-init/logins.sql`):
+   `bridgeu_settings`, which can only read and write `feed_settings`;
+4. a record of each migration file applied, with its hash, in
+   `devenv.schema_migrations`.
+
+The definitions live in the BridgEU checkout; applying them again preserves
+existing rows. A SQL error stops startup before the APIs are started.
+
+`bridgeu-api` connects as production does: `BRIDGEU_DATABASE_URL` as the owner
+`bridgeu`, and `BRIDGEU_SETTINGS_DATABASE_URL` (users' feed settings) as
+`bridgeu_settings`. Both point at this instance's local database, override any
+value in the checkout's `.env`, and stay local even with `--live mysky`.
+`BRIDGEU_TEST_DATABASE_URL` points bridg-eu's Postgres integration tests,
+which CI runs and which work only in session-temporary tables, at the same
+database, so `devctl test bridgeu` runs them too.
+
+#### Migrations after a pull
+
+A `git pull` of bridg-eu can bring new migrations, or change one on a branch.
+`devctl migrate` applies them to the running database without restarting the
+stack; `devctl migrate --check` lists them and exits 1 if there are any. A
+migration is pending when the checkout has a file `devenv.schema_migrations`
+doesn't, or one whose hash changed. `devctl pull` and `devctl doctor` name the
+pending ones. Since every migration is idempotent, applying runs all of them,
+as `up` does. Restart what uses the new schema afterwards (`devctl restart
+bridgeu-api`); bridgeu-api doesn't reload pulled code on its own either.
+
+The default host address is `127.0.0.1:55432`; override its base port with
+`GE_DEV_PORT_BRIDGEU_POSTGRES`. BridgEU containers use
+`bridgeu-postgres:5432`. To connect from the host or inside the container:
+
+```bash
+./devctl ports bridgeu-postgres
+psql "postgres://bridgeu:bridgeu@127.0.0.1:$(./devctl ports bridgeu-postgres)/bridgeu?sslmode=disable"
+./devctl exec bridgeu-postgres psql -U bridgeu -d bridgeu
+./devctl --name featurework ports bridgeu-postgres   # another instance's port
+```
+
+Each instance has its own database volume, including named instances that
+share `dev`'s Elasticsearch. `devctl down` preserves it; `devctl nuke`
+removes it for the selected instance. A fresh volume contains the database, the empty
+`graph.*` tables and an empty `da_post_scores` table after `devctl up`.
+`devctl seed` populates them from the fixture. The graph ingester and the
+DuckLake path don't run here yet (#117, #118).
+Instances sharing Elasticsearch still cannot run `devctl seed`; use a
+dedicated-ES instance to seed both its posts and its own DA table together.
+
+### BridgEU Diverse Approval pipeline
+
+`bridgeu-da-pipeline` runs BridgEU's DA jobs (`bridg-eu/algo/pipeline`), which
+production runs as Kubernetes CronJobs:
+
+| job | reads | writes |
+| --- | --- | --- |
+| `snapshot` | `graph.actor`, `graph.follow` | the follow graph as `snapshots/latest/` in the store |
+| `fit` | the snapshot | communities (Leiden by default) as `fits/<fit_id>/`, `fits/latest.json` |
+| `score` | the latest fit, the last 168 h of `graph.likes` | `da_post_scores` (all rows replaced), `scores/<run_id>/` |
+
+The store is the `bridgeu_pipeline_store` volume (`file:///store`), kept per
+instance like the database. `devctl seed` runs all three; run one by hand
+with:
+
+```bash
+./devctl da-pipeline --help                  # every job and its flags
+./devctl da-pipeline fit --algorithm sbm     # refit with graph-tool's SBM instead
+./devctl da-pipeline score --lam 0.5         # rescore with the distance bonus
+./devctl test bridgeu-da                     # bridg-eu/algo's tests, in the same image
+```
+
+`devctl test bridgeu-da` leaves out `test_lake.py`: DuckDB segfaults under
+amd64 emulation, and the lake path needs bridg-eu's native `Dockerfile.lake-dev`
+image (#118).
+
+The image is bridg-eu's release `algo/Dockerfile`, built by `devctl setup` from
+the checkout for `linux/amd64` only (graph-tool has no arm64 build), so it runs
+emulated on Apple silicon. `bridg-eu/algo` is mounted over the image's copy, so
+code edits apply on the next run; a `pixi.lock` change needs `devctl setup`.
+
+**Dates.** The score job dates a post by the TID in its record key, as in
+production. Rebasing can't move those (the URIs must match Elasticsearch), so
+`devctl da-pipeline score` goes through `seed/da_score.py`: it widens the age
+window by the rebase shift, then moves `da_post_scores.created_at` forward by
+the same shift, so the api's 7-day filter sees the posts as recent.
+
+### BridgEU feeds
+
+BridgEU's feeds come from the mysky api's `POST /slate/generate`. Locally,
+`bridgeu-api` calls the local api at `http://mysky-api:8000` with a fixed,
+well-known API key, which `devctl up` makes the local api accept by writing it
+to the Firestore emulator (`issue-bridgeu-key`). The emulator forgets it when
+recreated, so `devctl restart firebase` writes it again.
+
+A feed request needs a signed-in user. Real Bluesky sends a JWT signed with the
+user's key, which nothing local can mint, so `bridgeu-api` accepts the same dev
+session as the mysky api (`X-Dev-Session` plus `X-Dev-Session-DID`).
+`devctl feed --bridgeu` uses it to render a BridgEU feed as the seeded persona,
+the same way `devctl feed` renders a mysky one:
+
+```bash
+./devctl feed --bridgeu                       # BridgEU's passthrough feed
+./devctl feed --bridgeu --limit 10 --pages 2  # other feed options work as usual
+./devctl feed --bridgeu --json                # the raw skeleton, feedContext included
+```
+
+There's no per-post pipeline detail: BridgEU's feeds come through the slate
+API, which doesn't write the snapshots `devctl feed` reads that from. With curl:
+
+```bash
+persona=$(sed -n 's/^GE_PROBE_USER_DID=//p' .runtime/probe.env)
+curl -s -H 'X-Dev-Session: ge-dev-session' -H "X-Dev-Session-DID: $persona" \
+  --get --data-urlencode 'feed=at://did:plc:bridgeudevpublisher/app.bsky.feed.generator/passthrough' \
+  -d limit=10 http://127.0.0.1:8400/xrpc/app.bsky.feed.getFeedSkeleton
+```
+
+To try BridgEU against the production mysky api, put a real mysky API key
+(issued with the api's `scripts/apikeys.py`) in `devenv.local.env` as
+`GE_DEV_MYSKY_API_KEY` and run `devctl up --live mysky --live-env prod`.
+`devctl` checks the key before starting anything. The persona's DID is a real
+Bluesky account, so the prod api serves it a real feed. There's no public stage
+api to default to. To reach some other api, set `GE_DEV_BRIDGEU_MYSKY_API_URL`,
+which only applies with `--live mysky`.
+
+The dev session only works while `bridgeu-api` answers as `localhost`: bridg-eu
+refuses to start with it under any other hostname. If you set
+`GE_DEV_BRIDGEU_HOSTNAME`, also set `GE_DEV_BRIDGEU_SESSION_SECRET=` (empty) to
+turn the dev session off.
+
+### Serving a local BridgEU feed on Eurosky
+
+`devctl eurosky up` is BridgEU's version of [`devctl bsky up`](#serving-a-local-feed-on-real-bluesky): it opens the same kind of ngrok tunnel to `bridgeu-api` and publishes BridgEU's feeds on your dev account with bridg-eu's own `scripts/publish_feeds.py --environment dev`, named `BEU Dev <name>`. A feed record isn't tied to an AppView, so the published feed loads in Skeets and mu (on Eurosky's AppView or Bluesky's) as well as the Bluesky app. Scrolling it sends real `sendInteractions` back through your PDS and the tunnel, so `devctl logs bridgeu-api` and `devctl logs api` show the whole interactions path.
+
+```bash
+devctl eurosky up        # tunnel, publish, print the feed links
+devctl eurosky status    # the URL and feed links again
+devctl eurosky down      # delete exactly those records, close the tunnel
+```
+
+In `devenv.local.env`:
+
+```bash
+NGROK_AUTHTOKEN=2abc...                          # shared with bsky
+GE_DEV_EUROSKY_HANDLE=you-beu-dev.eurosky.social
+GE_DEV_EUROSKY_APP_PASSWORD=xxxx-xxxx-xxxx-xxxx
+```
+
+- **Use a dev account of its own**, not `GE_DEV_BSKY_HANDLE`. `bsky down` deletes every feed record on its account, so a shared one would lose BridgEU's records too. Any PDS works, since the publish script finds the account's PDS from its DID document, but an account on `eurosky.social` is the closest to production.
+- **During a session bridgeu-api is the tunnel's feed generator:** `BRIDGEU_HOSTNAME` is the tunnel host, `BRIDGEU_PUBLISHER_DID` is your dev account, and the dev session is off (bridg-eu refuses it on a public hostname). So `devctl feed --bridgeu` doesn't work; load the feed in a real client instead. Signed in as any account, the AppView sends that account's JWT, bridg-eu verifies it, and the local mysky api builds the slate from the seeded sample, which is real Bluesky posts that hydrate normally. `devctl restart bridgeu-api` after an edit keeps the session.
+- **One session at a time.** `bsky` and `eurosky` share the tunnel and its gateway (which joins the `bridgeu` network for this), so each refuses to start while the other's session exists.
+- **A session outlives the containers**, as with `bsky`. `devctl down` closes the tunnel and returns bridgeu-api to local, but the records stay on your account until `devctl eurosky down`; `down`, `nuke` and `eurosky status` say so. A free ngrok URL doesn't survive the restart, so end the session and start a new one rather than resuming.
+
+## Working on devctl
+
+`devctl` is a small bash launcher in front of a Python package,
+[`devctlib/`](devctlib/). The launcher finds a Python 3.13+ (`GE_DEV_PYTHON`,
+else `python3.13`, else `python3`), keeps devctl's own virtualenv in
+`.venv-devctl/` in step with [`devctl-requirements.txt`](devctl-requirements.txt)
+— creating it on first run and re-syncing whenever that file changes — and
+runs `devctlib.cli.main`.
+
+Each command lives in the module for its area (`stack.py` for
+up/seed/restart/down/nuke, `info.py` for the read-only commands, `bsky.py`,
+`eurosky.py`, `live.py`, …) and takes a `Ctx` (`ctx.py`): the instance, its
+ports, and the environment handed to docker compose. Everything external runs
+through `ctx.run`, so tests swap in `testing.FakeRunner` and assert on the
+commands that would have run. Code that has to run inside a service's
+container lives in `devctlib/incontainer/`.
+
+The tests run on the host, with the repo's own pipenv environment:
+
+```bash
+cd internal-tools
+pipenv run pytest devenv          # devctl's tests and the rest of devenv's
+```
+
 ## Service endpoints (defaults)
 
 | Service | Address | Notes |
@@ -841,6 +1208,8 @@ while the session is up, so mind the security note above.
 | perspective-stub | internal only | stands in for Google's Perspective API |
 | megastream-ingest | internal only | `--with-ingest`; live posts from the archives |
 | jetstream-ingest | internal only | `--with-ingest`; live likes from the public firehose |
+| bridgeu-api | `http://127.0.0.1:8400` | only with bridg-eu checked out; see [BridgEU](#bridgeu) |
+| bridgeu-postgres | `127.0.0.1:55432` | database/username/password `bridgeu`; only with bridg-eu checked out |
 
 These are the default instance's ports; a named instance's are these plus its
 offset (`devctl ports --name <n>`). Everything binds `127.0.0.1` only —
@@ -850,7 +1219,8 @@ see [docs/remote.md](docs/remote.md).
 
 Override the bases in `devenv.local.env` (gitignored): `GE_DEV_PORT_API`,
 `GE_DEV_PORT_ES`, `GE_DEV_PORT_FIRESTORE`, `GE_DEV_PORT_FRONTEND`,
-`GE_DEV_PORT_FIREBASE_AUTH`, `GE_DEV_PORT_FUNCTIONS`, `GE_DEV_PORT_FIREBASE_UI`.
+`GE_DEV_PORT_FIREBASE_AUTH`, `GE_DEV_PORT_FUNCTIONS`, `GE_DEV_PORT_FIREBASE_UI`,
+`GE_DEV_PORT_BRIDGEU_API`, `GE_DEV_PORT_BRIDGEU_POSTGRES`.
 Other settings in the same file: `GE_DEV_ES_HEAP`, `GE_DEV_INSTANCE` (default
 instance name, same as passing `--name`), `GE_DEV_API_RELOAD=1` /
 `GE_DEV_INFERENCE_RELOAD=1` (what `--watch` sets),

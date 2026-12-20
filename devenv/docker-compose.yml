@@ -225,14 +225,20 @@ services:
     build:
       context: ./images/pydev
       args:
-        PYTHON_VERSION: "3.11"
+        PYTHON_VERSION: "3.13"
+    # Tagged with the Python version so that changing it is self-healing:
+    # compose only builds a missing image, and never rebuilds an existing one
+    # because a build arg changed, so an untagged image would keep serving the
+    # old interpreter until someone thought to run `devctl setup`.
+    image: ${GE_DEV_NAME:-ge-dev}-inference:py3.13
     working_dir: /srv
     # See inference/start.sh — `devctl setup` runs the same script with
     # --install-only to pre-warm the venv volume.
     command: ["bash", "/inference/start.sh"]
     environment:
       - PYTHONUNBUFFERED=1
-      - GE_DEV_TORCH_VERSION=${GE_DEV_TORCH_VERSION:-2.5.1}
+      # Empty means start.sh picks one per architecture.
+      - GE_DEV_TORCH_VERSION=${GE_DEV_TORCH_VERSION:-}
       - GE_DEV_INFERENCE_RELOAD=${GE_DEV_INFERENCE_RELOAD:-}
       - PIPENV_VENV_IN_PROJECT=1
       # As with the api: the checkout may carry a developer's own .env pointing
@@ -367,6 +373,9 @@ services:
       # mode, where it points somewhere this environment doesn't run.
       - GE_INFERENCE_BASE_URL=${GE_DEV_INFERENCE_URL:-http://inference:8000}
       - GE_INFERENCE_API_KEY=${GE_DEV_INFERENCE_API_KEY:-ge-dev-inference}
+      # Exact normalized average artifact, loaded once by the API on startup.
+      # Local files under the API checkout are visible at /app/<relative path>.
+      - GE_AVERAGE_USER_EMBEDDING_URI=${GE_DEV_AVERAGE_USER_EMBEDDING_URI:-}
       # did:web the api answers as. Local by default; `devctl bsky up` recreates
       # the api with the ngrok tunnel host so bsky's AppView can resolve
       # /.well-known/did.json against it. `bsky down` restores the default.
@@ -383,6 +392,10 @@ services:
       # stand-in: the endpoint calls the real API, so set it in
       # devenv.local.env to exercise that route; everything else runs without it.
       - GE_ANTHROPIC_API_KEY=${GE_ANTHROPIC_API_KEY:-}
+      # Opens the prompt-fit endpoint to every local user; the devenv has no
+      # PostHog, so without this the llm-cg flag gate returns 403 for everyone.
+      # The api refuses to start with it set in stage/prod.
+      - GE_LLM_CG_OPEN=${GE_LLM_CG_OPEN:-true}
       # Per-source time limit for feed building (api default 4 s). Raise it in
       # devenv.local.env when a live search database answers slowly.
       - GE_CANDIDATE_GENERATOR_TIMEOUT_SEC=${GE_CANDIDATE_GENERATOR_TIMEOUT_SEC:-4}
@@ -461,7 +474,7 @@ services:
   # bucket that needs credentials, so devctl refuses to start it without them.
   # Everything except the keys is defaulted to what prod reads.
   megastream-ingest:
-    image: golang:1.25
+    image: golang:1.27
     profiles: ["megastream"]
     working_dir: /src
     # spool, not once: `once` drains what's there and exits, which is what the
@@ -524,7 +537,7 @@ services:
   # are mostly *not* in the local index: the firehose covers all of Bluesky,
   # the fixture is a sample of it.
   jetstream-ingest:
-    image: golang:1.25
+    image: golang:1.27
     profiles: ["jetstream"]
     working_dir: /src
     # --max-rewind caps how far back the cursor rewinds after downtime. Without
@@ -582,7 +595,7 @@ services:
   # Runs the real megastream_ingest binary (byte-identical to prod) against the
   # rebased fixtures. Uses the read-write ES key minted by es-init.
   seed-megastream:
-    image: golang:1.25
+    image: golang:1.27
     profiles: ["tools"]
     working_dir: /src
     command:
@@ -656,7 +669,7 @@ services:
   # the lean two-tower corpus. Runs after seed-likes refreshes its like counts;
   # devctl then publishes and refreshes the posts_recent_quality alias.
   seed-quality:
-    image: golang:1.25
+    image: golang:1.27
     profiles: ["tools"]
     working_dir: /src
     command: ["go", "run", "./cmd/backfill_quality_index"]
@@ -708,6 +721,36 @@ services:
       - api_venv:/app/.venv
       - ./seed:/seedscripts:ro
       - ${GE_DEV_RUNTIME:-./.runtime}:/runtime
+
+  # Makes the local api accept the API key bridgeu-api calls it with — the
+  # local stand-in for a mysky admin issuing BridgEU its key. Mysky-side (it
+  # writes the api's Firestore), so it lives here rather than in the BridgEU
+  # file. devctl runs it on every `up`; see seed/issue_bridgeu_api_key.py.
+  issue-bridgeu-key:
+    build: ./images/pydev
+    working_dir: /app
+    command:
+      - bash
+      - -c
+      - |
+        set -e
+        pipenv install --dev
+        exec pipenv run python /seedscripts/issue_bridgeu_api_key.py
+    profiles: ["tools"]
+    depends_on:
+      firebase:
+        condition: service_healthy
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PIPENV_VENV_IN_PROJECT=1
+      - PIPENV_DONT_LOAD_ENV=1
+      - GE_FIRESTORE_EMULATOR_HOST=firebase:18080
+      - GE_FIRESTORE_PROJECT=${GE_DEV_FIREBASE_PROJECT:-greenearth-471522}
+      - GE_DEV_BRIDGEU_MYSKY_API_KEY=${GE_DEV_BRIDGEU_MYSKY_API_KEY:-}
+    volumes:
+      - ${GE_DEV_REPO_ROOT:-../..}/api:/app
+      - api_venv:/app/.venv
+      - ./seed:/seedscripts:ro
 
 volumes:
   esdata:

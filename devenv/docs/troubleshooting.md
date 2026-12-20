@@ -37,7 +37,7 @@ which ("No liked posts found for followed users of ...").
 
 Signed in through real Bluesky auth, the feed is served for *your* DID, not
 the seeded persona, so it's only as good as your own like history inside the
-fixture. `fixtures/dev_users.json` puts the team's accounts into every
+fixture. The team account list (`api/src/app/internal_users.json`) puts the team's accounts into every
 generated fixture for exactly this reason; check whether yours made it:
 
 ```bash
@@ -47,7 +47,7 @@ python3 -c 'import json;print(json.load(open("fixtures/data/manifest.json")).get
 Absent means the fixture predates the list or was generated with
 `--no-dev-users`; zero likes means you weren't active in the lookback window.
 Either way the fix is a fresh fixture (see [runbooks](runbooks.md)) — after
-adding yourself to `dev_users.json`, or after liking some posts.
+adding yourself to the api's `internal_users.json`, or after liking some posts.
 
 ## Feeds are thin (a few posts where there should be dozens)
 
@@ -123,6 +123,15 @@ design. Seed the owner (`devctl seed`, no `--name`), or give the instance
 its own cluster (`devctl up --name <n> --dedicated-es`) if your work is
 about seeding itself. If the sharer's api can't reach the owner, the owner
 isn't up: `devctl up`.
+
+## A BridgEU feed errors with "column ... does not exist" (or "relation") after a pull <a name="migrations"></a>
+
+The pull brought a database migration (`bridg-eu/db/*.sql`) the running
+instance hasn't applied; `devctl up` applies them, but nothing does between
+`up`s. `devctl migrate --check` lists what's pending (`doctor` and `pull`
+name it too); `devctl migrate` applies it to the running database, then
+`devctl restart bridgeu-api` picks up the pulled code. A migration edited
+since it was applied, say on a branch, counts as pending again.
 
 ## Signed out of the frontend after changing the app origin
 

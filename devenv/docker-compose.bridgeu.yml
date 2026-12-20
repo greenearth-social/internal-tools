@@ -1,0 +1,238 @@
+# BridgEU services (internal-tools#68), layered onto docker-compose.yml by
+# devctl — same compose project, so up/down/logs/nuke and --name instances
+# cover both halves without anything special.
+#
+# Mysky (everything in docker-compose.yml) runs on GCP; BridgEU runs on
+# Hetzner, and the only thing that crosses between the two is HTTP calls into
+# the mysky api with an API key. This file reproduces that boundary with
+# networks rather than by convention: BridgEU services sit only on the
+# `bridgeu` network, and the one mysky service that also joins it is the api,
+# as `mysky-api` (the tunnel gateway joins too; see below). So `elasticsearch` and `firebase` don't even resolve from a
+# BridgEU container — reaching for them directly fails here the same way it
+# would in production.
+#
+# Every BridgEU service belongs on the `bridgeu` network and nothing else.
+# Something both sides run (a Jetstream follower, say) gets two services, one
+# per file, each wired to its own side's stores.
+#
+# The checkout is optional: devctl starts these only when bridg-eu is present
+# under the repo root.
+
+services:
+  bridgeu-postgres:
+    image: postgres:18
+    # An init as PID 1, not the postmaster: a healthcheck that times out under
+    # load leaves pg_isready orphaned, and a postmaster that reaps an unknown
+    # child exiting nonzero treats it as a crashed backend and restarts every
+    # connection, bridgeu-api's pool included ("server closed the connection
+    # unexpectedly" on the next feed request).
+    init: true
+    environment:
+      - POSTGRES_USER=bridgeu
+      - POSTGRES_PASSWORD=bridgeu
+      - POSTGRES_DB=bridgeu
+    networks:
+      - bridgeu
+    ports:
+      - "${GE_DEV_BIND:-127.0.0.1}:${GE_DEV_PORT_BRIDGEU_POSTGRES:-55432}:5432"
+    volumes:
+      # Project-scoped: down preserves the database; nuke removes this instance's data.
+      - bridgeu_pgdata:/var/lib/postgresql
+    healthcheck:
+      # The image's temporary initialization server accepts Unix sockets
+      # only. Wait for TCP so other containers can connect too.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U bridgeu -d bridgeu"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Apply the schemas from the bridg-eu checkout on every `devctl up`, and on
+  # `devctl migrate` while the stack runs, including existing volumes: the
+  # graph ingester's migrations, BridgEU's own (db/*.sql, as in production),
+  # and production's settings login. All of it is idempotent and preserves
+  # rows. One database holds both, as on UpCloud. bridgeu-db-init/init.sh
+  # records what it applied, for `devctl migrate --check`.
+  bridgeu-db-init:
+    image: postgres:18
+    profiles: ["tools"]
+    depends_on:
+      bridgeu-postgres:
+        condition: service_healthy
+    command: ["sh", "/db-init/init.sh"]
+    networks:
+      - bridgeu
+    volumes:
+      - ${GE_DEV_REPO_ROOT:-../..}/bridg-eu/db:/schema:ro
+      - ${GE_DEV_REPO_ROOT:-../..}/bridg-eu/graph/internal/store/migrations:/graph-migrations:ro
+      - ./bridgeu-db-init:/db-init:ro
+
+  # Reuse the API's dev runner and psycopg dependency, like seed-firestore-users
+  # does for mysky. The loader has a fixed local DSN and only replaces DA rows.
+  bridgeu-seed-da-scores:
+    build: ./images/pydev
+    profiles: ["tools"]
+    working_dir: /app/api
+    command:
+      - bash
+      - -c
+      - |
+        set -e
+        pipenv install --dev
+        exec pipenv run python /seedscripts/load_da_scores.py
+    depends_on:
+      bridgeu-postgres:
+        condition: service_healthy
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PIPENV_VENV_IN_PROJECT=1
+      - PIPENV_DONT_LOAD_ENV=1
+    networks:
+      - bridgeu
+    volumes:
+      - ${GE_DEV_REPO_ROOT:-../..}/bridg-eu:/app
+      - bridgeu_api_venv:/app/api/.venv
+      - ./seed:/seedscripts:ro
+      - ${GE_DEV_RUNTIME:-./.runtime}/seed:/runtime/seed:ro
+
+  # BridgEU's Diverse Approval pipeline (bridg-eu/algo/pipeline): snapshot the
+  # follow graph, fit communities on it, score recently liked posts into
+  # da_post_scores. In production these are CronJobs; here `devctl seed` runs
+  # them once and `devctl da-pipeline <job>` runs any of them by hand. Also
+  # loads the fixture graph (seed/load_graph.py), since psycopg is here.
+  #
+  # The image is the release one built from the checkout, amd64 only because
+  # graph-tool has no arm64 build (emulated on Apple silicon). DuckDB
+  # extensions aren't preinstalled: their signature check fails under
+  # emulation, and only the lake jobs (not wired up here, #118) use them. The
+  # algo source is mounted over the image's copy, so edits apply on the next
+  # run; a pixi.lock change needs `devctl setup` to rebuild. One image for all
+  # instances, like the inference image.
+  bridgeu-da-pipeline:
+    build:
+      context: ${GE_DEV_REPO_ROOT:-../..}/bridg-eu
+      dockerfile: algo/Dockerfile
+      args:
+        DUCKDB_PREINSTALL_EXTENSIONS: "0"
+    image: ge-dev-bridgeu-da-pipeline:local
+    platform: linux/amd64
+    profiles: ["tools"]
+    entrypoint: ["/bin/bash", "/activate.sh"]
+    command: ["python", "-m", "pipeline", "--help"]
+    # Root rather than the image's uid 10001, which can't write the named
+    # store volume Docker creates root-owned.
+    user: "0"
+    depends_on:
+      bridgeu-postgres:
+        condition: service_healthy
+    environment:
+      - GRAPH_DATABASE_URL=postgresql://bridgeu:bridgeu@bridgeu-postgres:5432/bridgeu?sslmode=disable
+      - BRIDGEU_DATABASE_URL=postgresql://bridgeu:bridgeu@bridgeu-postgres:5432/bridgeu?sslmode=disable
+      # Snapshots, fits and score runs, kept across runs like the bucket is.
+      - PIPELINE_STORE_URL=file:///store
+      - PIPELINE_WORK_DIR=/work
+      - PIPELINE_FIT_THREADS=${GE_DEV_DA_FIT_THREADS:-4}
+    networks:
+      - bridgeu
+    tmpfs:
+      - /work
+    volumes:
+      - ${GE_DEV_REPO_ROOT:-../..}/bridg-eu/algo:/app/algo:ro
+      - bridgeu_pipeline_store:/store
+      - ./seed:/seedscripts:ro
+      - ${GE_DEV_RUNTIME:-./.runtime}/seed:/runtime/seed:ro
+
+  bridgeu-api:
+    build: ./images/pydev
+    working_dir: /app/api
+    command:
+      - bash
+      - -c
+      - |
+        set -e
+        pipenv install --dev
+        exec pipenv run uvicorn src.app.main:app --host 0.0.0.0 --port 8000 ${GE_DEV_API_RELOAD:+--reload}
+    environment:
+      - ENVIRONMENT=local
+      - PYTHONUNBUFFERED=1
+      - PIPENV_VENV_IN_PROJECT=1
+      # As with the mysky api: the checkout may carry a developer's .env, and
+      # pipenv would load it over this environment. The app reads .env too,
+      # but there the environment already wins.
+      - PIPENV_DONT_LOAD_ENV=1
+      # Always use this instance's local database, even if the checkout's
+      # .env points at production or mysky is running in live mode.
+      - BRIDGEU_DATABASE_URL=postgresql://bridgeu:bridgeu@bridgeu-postgres:5432/bridgeu?sslmode=disable
+      # Users' feed settings, through the login production uses for them,
+      # which reaches only feed_settings (bridgeu-db-init/logins.sql).
+      - BRIDGEU_SETTINGS_DATABASE_URL=postgresql://bridgeu_settings:bridgeu_settings@bridgeu-postgres:5432/bridgeu?sslmode=disable
+      # bridg-eu's Postgres integration tests, which CI runs and which skip
+      # without it. They work only in session-temporary tables (pg_temp), so
+      # this instance's own database is safe to run them in.
+      - BRIDGEU_TEST_DATABASE_URL=postgresql://bridgeu:bridgeu@bridgeu-postgres:5432/bridgeu?sslmode=disable
+      # did:web:localhost, like the mysky api's local default. Nothing here
+      # publishes feed records, so the publisher is a well-formed placeholder.
+      - BRIDGEU_HOSTNAME=${GE_DEV_BRIDGEU_HOSTNAME:-localhost}
+      - BRIDGEU_PUBLISHER_DID=${GE_DEV_BRIDGEU_PUBLISHER_DID:-did:plc:bridgeudevpublisher}
+      # Feeds come from the mysky api. devctl exports both: the local api and
+      # the key it issued (issue-bridgeu-key in docker-compose.yml), or under
+      # `--live mysky` a deployed api and GE_DEV_MYSKY_API_KEY. Like the api's
+      # ES key, the key has no default here, so a recreate that skipped devctl
+      # fails at startup instead of 401ing on every feed request.
+      - BRIDGEU_MYSKY_API_URL=${GE_DEV_BRIDGEU_MYSKY_API_URL:-http://mysky-api:8000}
+      - BRIDGEU_MYSKY_API_KEY=${GE_DEV_BRIDGEU_MYSKY_API_KEY:-}
+      # Signs the feedContext tokens bridg-eu serves. Any 32+ characters do
+      # locally; tokens stop verifying when it changes.
+      - BRIDGEU_FEED_CONTEXT_SECRET=${GE_DEV_BRIDGEU_FEED_CONTEXT_SECRET:-ge-dev-bridgeu-feed-context-secret}
+      # The same development session the mysky api accepts: X-Dev-Session plus
+      # X-Dev-Session-DID stand in for the Bluesky JWT a local caller can't
+      # mint. bridg-eu refuses it unless BRIDGEU_HOSTNAME is localhost, so
+      # overriding the hostname means setting GE_DEV_BRIDGEU_SESSION_SECRET=
+      # (empty, which the `-` without `:` keeps empty).
+      - BRIDGEU_DEV_SESSION_SECRET=${GE_DEV_BRIDGEU_SESSION_SECRET-ge-dev-session}
+    networks:
+      - bridgeu
+    ports:
+      - "${GE_DEV_BIND:-127.0.0.1}:${GE_DEV_PORT_BRIDGEU_API:-8400}:8000"
+    volumes:
+      # Keep the checkout's .git visible for dev feed descriptions.
+      - ${GE_DEV_REPO_ROOT:-../..}/bridg-eu:/app
+      - bridgeu_api_venv:/app/api/.venv
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\"",
+        ]
+      interval: 60s
+      # First start installs dependencies before uvicorn listens.
+      start_period: 300s
+      start_interval: 2s
+      timeout: 5s
+      retries: 24
+
+  # The mysky api, also reachable from the BridgEU side — the one door between
+  # the two. `default` has to be named explicitly: listing any network replaces
+  # the implicit one rather than adding to it.
+  api:
+    networks:
+      default: {}
+      bridgeu:
+        aliases:
+          - mysky-api
+
+  # The public tunnel's gateway (docker-compose.yml, profile "bsky") also joins,
+  # so `devctl eurosky up` can route it to bridgeu-api. It's a reverse proxy
+  # for whichever side's session is up, not a mysky service, and BridgEU
+  # services still can't reach anything of mysky's through it.
+  gateway:
+    networks:
+      default: {}
+      bridgeu: {}
+
+networks:
+  bridgeu:
+
+volumes:
+  bridgeu_pgdata:
+  bridgeu_pipeline_store:
+  bridgeu_api_venv:

@@ -3,6 +3,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
+from urllib.parse import urlsplit
 
 import google.cloud.firestore as fs
 from discord_utils import (
@@ -24,12 +25,10 @@ from firestore import (
     set_current_oncall,
 )
 from github_utils import (
-    add_pr_to_project,
     create_runbook_pr,
     request_pr_reviewers,
-    set_project_item_status,
 )
-from runbooks import fetch_runbook
+from runbooks import fetch_runbook, policy_name_to_slug, runbook_url
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +38,6 @@ DISCORD_ONCALL_CHANNEL_ID = os.environ["GE_DISCORD_ONCALL_CHANNEL_ID"]
 DISCORD_PUBLIC_KEY = os.environ["GE_DISCORD_PUBLIC_KEY"]
 RUNBOOKS_BRANCH = os.environ.get("GE_ONCALL_RUNBOOKS_BRANCH", "main")
 GITHUB_TOKEN = os.environ["GE_GITHUB_TOKEN"]
-RUNBOOK_PROJECT_ID = os.environ["GE_ONCALL_RUNBOOK_PROJECT_ID"]
-RUNBOOK_STATUS_FIELD_ID = os.environ["GE_ONCALL_RUNBOOK_STATUS_FIELD_ID"]
-RUNBOOK_STATUS_INREVIEW_OPTION_ID = os.environ["GE_ONCALL_RUNBOOK_STATUS_INREVIEW_OPTION_ID"]
 
 # Interaction types
 _PING = 1
@@ -55,6 +51,14 @@ _DEFERRED_MESSAGE = 5
 _MODAL = 9
 
 ESCALATION_THRESHOLD_MINUTES = 15
+DISCORD_MESSAGE_LIMIT = 2000
+
+# These production policies monitor one service and drop its labels when aggregating.
+_SINGLE_SERVICE_POLICIES = {
+    "api-5xx-error-rate-high": "greenearth-api-prod",
+    "feed-low-fulfillment": "greenearth-api-prod",
+    "low-candidate-generator-fill-share": "greenearth-api-prod",
+}
 
 
 @asynccontextmanager
@@ -106,6 +110,100 @@ async def check_escalations(request: Request):
     return {"escalated": len(stale)}
 
 
+def _webhook_object(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _alert_label(value: object) -> str:
+    if isinstance(value, str):
+        label = value.strip()
+        if label.isprintable() and "`" not in label:
+            return label
+    return ""
+
+
+def _monitoring_url(value: object) -> str:
+    if not isinstance(value, str) or any(
+        char.isspace() or not char.isprintable() or char in '<>"`\\' for char in value
+    ):
+        return ""
+
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return ""
+    if url.scheme == "https" and url.netloc.lower() == "console.cloud.google.com":
+        return value
+    return ""
+
+
+def _investigation_lines(incident: dict, policy_name: str) -> list[str]:
+    resource = _webhook_object(incident.get("resource"))
+    resource_labels = _webhook_object(resource.get("labels"))
+    metric = _webhook_object(incident.get("metric"))
+    metric_labels = _webhook_object(metric.get("labels"))
+    policy_labels = _webhook_object(incident.get("policy_user_labels"))
+
+    service_name = (
+        _alert_label(resource_labels.get("service_name"))
+        or _alert_label(metric_labels.get("service_name"))
+        or _alert_label(policy_labels.get("service_name"))
+    )
+    if not service_name and resource.get("type") == "generic_task":
+        service_name = _alert_label(resource_labels.get("job"))
+    service_name = service_name or _SINGLE_SERVICE_POLICIES.get(
+        policy_name_to_slug(policy_name), ""
+    )
+
+    lines = []
+    if service_name:
+        lines.append(f"Service: `{service_name}`")
+    else:
+        resource_name = (
+            _alert_label(metric_labels.get("cluster"))
+            or _alert_label(incident.get("resource_display_name"))
+            or _alert_label(incident.get("resource_name"))
+        )
+        if resource_name:
+            lines.append(f"Resource: `{resource_name}`")
+
+    url = _monitoring_url(incident.get("url"))
+    if url:
+        lines.append(f"Alert details: <{url}>")
+    return lines
+
+
+def _discord_length(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _shorten_discord_text(text: str, limit: int) -> str:
+    if limit <= 0:
+        return ""
+    encoded = text.encode("utf-16-le")
+    if len(encoded) <= limit * 2:
+        return text
+    return encoded[: (limit - 1) * 2].decode("utf-16-le", errors="ignore") + "…"
+
+
+def _alert_message(
+    prefix: str, summary: str, investigation_lines: list[str], runbook_section: str
+) -> str:
+    details = "".join(f"\n{line}" for line in investigation_lines)
+    suffix = f"{details}\n\n{runbook_section}"
+    if _discord_length(prefix + suffix) > DISCORD_MESSAGE_LIMIT:
+        # The service and incident link take priority over the runbook and summary.
+        suffix = details
+
+    budget = DISCORD_MESSAGE_LIMIT - _discord_length(suffix)
+    prefix = _shorten_discord_text(prefix, budget)
+    separator = " | "
+    available = budget - _discord_length(prefix) - len(separator)
+    if summary and available > 0:
+        prefix += separator + _shorten_discord_text(summary, available)
+    return prefix + suffix
+
+
 @app.post("/alert")
 async def alert(request: Request):
     payload = await request.json()
@@ -115,12 +213,15 @@ async def alert(request: Request):
         return {"status": "ignored"}
 
     alert_id = incident["incident_id"]
-    condition_name = incident.get("condition_name", "Unknown alert")
+    # Runbooks and /runbook add use policy display names, not metric condition names.
+    policy_name = incident.get("policy_name") or incident.get("condition_name", "Unknown alert")
     severity = incident.get("severity", "WARNING").upper()
     started_at = datetime.fromtimestamp(incident.get("started_at", 0), tz=UTC)
-    summary = incident.get("summary", "")
+    summary = str(incident.get("summary") or "")
+    alert_id_line = f"Alert ID: `{alert_id}`"
 
-    found, runbook_content = fetch_runbook(condition_name, RUNBOOKS_BRANCH)
+    found, _ = fetch_runbook(policy_name, RUNBOOKS_BRANCH)
+    rb_url = runbook_url(policy_name, RUNBOOKS_BRANCH)
 
     if severity == "CRITICAL":
         oncall = get_current_oncall(request.app.state.db)
@@ -130,39 +231,31 @@ async def alert(request: Request):
             until_dt = datetime.fromisoformat(oncall["until"])
             oncall_line = (
                 f"Oncall: {name_str} (until {format_ts(until_dt)})"
-                f" — use `/ack {alert_id}` to acknowledge"
+                f" - use `/ack {alert_id}` to acknowledge"
             )
         else:
-            oncall_line = "no oncall set — run `/oncall set` to assign someone"
+            oncall_line = "no oncall set - run `/oncall set` to assign someone"
 
         runbook_section = (
-            runbook_content
+            f"Runbook: {rb_url}"
             if found
-            else "No runbook found — run `/runbook add` to capture the fix."
+            else "No runbook found - run `/runbook add` to capture the fix."
         )
 
-        message = (
-            f"🚨 **[CRITICAL]** {condition_name}\n"
-            f"{oncall_line}\n"
-            f"Alert ID: `{alert_id}` | {summary}\n\n"
-            f"{runbook_section}"
-        )
+        prefix = f"🚨 **[CRITICAL]** {policy_name}\n{oncall_line}\n{alert_id_line}"
 
         try:
-            create_alert(
-                request.app.state.db, alert_id, condition_name, "critical", found, started_at
-            )
+            create_alert(request.app.state.db, alert_id, policy_name, "critical", found, started_at)
         except Exception:
             logger.exception("Firestore write failed for alert %s", alert_id)
 
     else:
-        runbook_section = runbook_content if found else "No runbook found."
-        message = (
-            f"⚠️ **[WARNING]** {condition_name}\n"
-            f"Alert ID: `{alert_id}` | {summary}\n\n"
-            f"{runbook_section}"
-        )
+        runbook_section = f"Runbook: {rb_url}" if found else "No runbook found."
+        prefix = f"⚠️ **[WARNING]** {policy_name}\n{alert_id_line}"
 
+    message = _alert_message(
+        prefix, summary, _investigation_lines(incident, policy_name), runbook_section
+    )
     try:
         send_channel_message(DISCORD_ONCALL_CHANNEL_ID, DISCORD_BOT_TOKEN, message)
     except Exception:
@@ -307,7 +400,7 @@ async def _handle_command(request: Request, payload: dict) -> dict:
                                     "custom_id": "policy_name",
                                     "label": "Alert policy name",
                                     "style": 1,
-                                    "placeholder": "es-storage-high",
+                                    "placeholder": "feed-low-fulfillment",
                                     "required": True,
                                 }
                             ],
@@ -418,19 +511,6 @@ async def _finalize_runbook_pr(
         except Exception:
             logger.exception("Failed to request reviewers for PR %s", pr_url)
             warnings.append("couldn't attach reviewers")
-
-    try:
-        item_id = add_pr_to_project(GITHUB_TOKEN, RUNBOOK_PROJECT_ID, pr["node_id"])
-        set_project_item_status(
-            GITHUB_TOKEN,
-            RUNBOOK_PROJECT_ID,
-            item_id,
-            RUNBOOK_STATUS_FIELD_ID,
-            RUNBOOK_STATUS_INREVIEW_OPTION_ID,
-        )
-    except Exception:
-        logger.exception("Failed to attach PR %s to project", pr_url)
-        warnings.append("couldn't attach to project")
 
     if warnings:
         message = (
