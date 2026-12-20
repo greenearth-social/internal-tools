@@ -359,12 +359,19 @@ def firebase_has_env(ctx: Ctx, origin: str, kid: str) -> bool:
     if loaded("APP_ORIGIN") != origin or loaded("BLUESKY_OAUTH_CLIENT_KID") != kid:
         return False
     digest = compose_exec(
-        ctx, "firebase", "node", "-e",
+        ctx,
+        "firebase",
+        "node",
+        "-e",
         "console.log(require('crypto').createHash('sha256').update("
         "process.env.OAUTH_SESSION_ENCRYPTION_KEY || '').digest('hex'))",
-        check=False, capture=True, quiet_err=True,
+        check=False,
+        capture=True,
+        quiet_err=True,
     )
-    return digest.ok and digest.stdout.strip() == hashlib.sha256(session_key(ctx).encode()).hexdigest()
+    return (
+        digest.ok and digest.stdout.strip() == hashlib.sha256(session_key(ctx).encode()).hexdigest()
+    )
 
 
 def wire_frontend(ctx: Ctx, host: str, oauth_ok: bool) -> None:
