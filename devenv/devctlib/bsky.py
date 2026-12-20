@@ -12,7 +12,10 @@ tear down when you're done.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import re
 import secrets
 from pathlib import Path
 
@@ -28,11 +31,32 @@ def oauth_dir(ctx: Ctx) -> Path:
     return ctx.runtime / "oauth"
 
 
+SESSION_KEY = "OAUTH_SESSION_ENCRYPTION_KEY"
+
+
+def session_key(ctx: Ctx) -> str:
+    value = ctx.get(SESSION_KEY)
+    if not value:
+        keys = oauth_dir(ctx)
+        keys.mkdir(parents=True, exist_ok=True)
+        path = keys / "session-key"
+        try:
+            with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as out:
+                out.write(secrets.token_hex(32) + "\n")
+        except FileExistsError:
+            pass
+        value = path.read_text().strip()
+    if not re.fullmatch("[0-9a-fA-F]{64}", value):
+        die("Invalid OAuth session key. Restore the original 32-byte hex key.")
+    return value
+
+
 def export_oauth_env(ctx: Ctx) -> None:
     """The BLUESKY_OAUTH_* / OAUTH_STATE_ENCRYPTION_KEY a firebase restart
     needs: an explicit set from the environment if there is one, else the
     cached dev keypair."""
-    if ctx.get("BLUESKY_OAUTH_CLIENT_KID"):
+    ctx.export(SESSION_KEY, session_key(ctx))
+    if all(ctx.get(name) for name in OAUTH_ENV):
         return
     keys = oauth_dir(ctx)
     ctx.export("BLUESKY_OAUTH_CLIENT_KID", (keys / "kid").read_text().rstrip("\n"))
@@ -332,7 +356,22 @@ def firebase_has_env(ctx: Ctx, origin: str, kid: str) -> bool:
             quiet_err=True,
         ).stdout.strip()
 
-    return loaded("APP_ORIGIN") == origin and loaded("BLUESKY_OAUTH_CLIENT_KID") == kid
+    if loaded("APP_ORIGIN") != origin or loaded("BLUESKY_OAUTH_CLIENT_KID") != kid:
+        return False
+    digest = compose_exec(
+        ctx,
+        "firebase",
+        "node",
+        "-e",
+        "console.log(require('crypto').createHash('sha256').update("
+        "process.env.OAUTH_SESSION_ENCRYPTION_KEY || '').digest('hex'))",
+        check=False,
+        capture=True,
+        quiet_err=True,
+    )
+    return (
+        digest.ok and digest.stdout.strip() == hashlib.sha256(session_key(ctx).encode()).hexdigest()
+    )
 
 
 def wire_frontend(ctx: Ctx, host: str, oauth_ok: bool) -> None:
