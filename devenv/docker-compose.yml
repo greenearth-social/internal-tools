@@ -269,9 +269,10 @@ services:
       timeout: 10s
       retries: 24
 
-  # Stands in for Google's Perspective API so the `perspective` ranker — and
-  # therefore "your-feed" — runs without an external key. See
-  # perspective-stub/app.py: scores are deterministic, not real analysis.
+  # Stands in for Google's Perspective API and for Dignity in Difference (DiD),
+  # so the `perspective` ranker — and therefore "your-feed" — runs without an
+  # external key. See perspective-stub/perspective_stub.py: scores are
+  # deterministic, not real analysis.
   perspective-stub:
     image: python:3.13-slim
     command: ["python", "/stub/perspective_stub.py"]
@@ -376,6 +377,10 @@ services:
       # perspective` swaps in the real API (and needs a real key).
       - GE_PERSPECTIVE_HOST=${GE_DEV_PERSPECTIVE_HOST:-http://perspective-stub:8000}
       - GE_PERSPECTIVE_API_KEY=${GE_PERSPECTIVE_API_KEY:-ge-dev-perspective}
+      # Dignity in Difference, which scores posts at request time (ingex#579).
+      # Same stub; `devctl up --live did` swaps in the real service.
+      - GE_DID_HOST=${GE_DEV_DID_HOST:-http://perspective-stub:8000}
+      - GE_DID_API_KEY=${GE_DID_API_KEY:-ge-dev-did}
       # Anthropic key for POST /llm-query-vectors/fit (ingex#482). No local
       # stand-in: the endpoint calls the real API, so set it in
       # devenv.local.env to exercise that route; everything else runs without it.
@@ -494,6 +499,9 @@ services:
       - GE_PERSPECTIVE_HOST=${GE_DEV_PERSPECTIVE_HOST:-http://perspective-stub:8000}
       - GE_PERSPECTIVE_API_KEY=${GE_PERSPECTIVE_API_KEY:-ge-dev-perspective}
       - GE_PERSPECTIVE_QPS=${GE_DEV_PERSPECTIVE_QPS:-1000}
+      - GE_DID_HOST=${GE_DEV_DID_HOST:-http://perspective-stub:8000}
+      - GE_DID_API_KEY=${GE_DID_API_KEY:-ge-dev-did}
+      - GE_DID_TPS=${GE_DEV_DID_TPS:-1000}
     env_file:
       - ${GE_DEV_RUNTIME:-./.runtime}/es_key_rw.env
     volumes:
@@ -604,6 +612,9 @@ services:
       - GE_PERSPECTIVE_HOST=${GE_DEV_PERSPECTIVE_HOST:-http://perspective-stub:8000}
       - GE_PERSPECTIVE_API_KEY=${GE_PERSPECTIVE_API_KEY:-ge-dev-perspective}
       - GE_PERSPECTIVE_QPS=${GE_DEV_PERSPECTIVE_QPS:-1000}
+      - GE_DID_HOST=${GE_DEV_DID_HOST:-http://perspective-stub:8000}
+      - GE_DID_API_KEY=${GE_DID_API_KEY:-ge-dev-did}
+      - GE_DID_TPS=${GE_DEV_DID_TPS:-1000}
     env_file:
       - ${GE_DEV_RUNTIME:-./.runtime}/es_key_rw.env
     volumes:

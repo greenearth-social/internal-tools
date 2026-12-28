@@ -358,7 +358,9 @@ def print_up_summary(ctx: Ctx, opts: UpOptions) -> None:
     if ctx.live_has("es"):
         print(f"  ** the api is reading LIVE Elasticsearch: {ctx.get('GE_DEV_ES_URL')}")
     if ctx.live_has("perspective"):
-        print("  ** the api is calling the LIVE Perspective API")
+        print("  ** ingest is calling the LIVE Perspective API")
+    if ctx.live_has("did"):
+        print("  ** the api and ingest are calling the LIVE DiD service")
 
 
 def start_ingest(ctx: Ctx, opts: UpOptions) -> None:
