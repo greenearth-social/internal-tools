@@ -29,12 +29,13 @@ from .envfiles import write_env_file
 # `mysky` is the odd one out: not something the api calls, but the mysky api
 # itself as BridgEU sees it. Live, bridgeu-api calls a deployed api with a real
 # partner key instead of the local api with the key devctl issues it.
-LIVE_SERVICES = ("es", "inference", "perspective", "mysky")
+LIVE_SERVICES = ("es", "inference", "perspective", "did", "mysky")
 
 # Which variable holds each live service's key.
 KEY_VARS = {
     "inference": "GE_DEV_INFERENCE_API_KEY",
     "perspective": "GE_PERSPECTIVE_API_KEY",
+    "did": "GE_DID_API_KEY",
     "es": "GE_DEV_ES_API_KEY",
     "mysky": "GE_DEV_MYSKY_API_KEY",
 }
@@ -55,6 +56,8 @@ def live_url(ctx: Ctx, service: str) -> str:
         }.get(env, "")
     if service == "perspective":
         return "https://commentanalyzer.googleapis.com"
+    if service == "did":
+        return "https://models.dignityindifference.org"
     if service == "es":
         # Reached through the tunnel `devctl tunnel` opens: the cluster's ES
         # sits behind an internal load balancer, so there's no address a
@@ -98,6 +101,10 @@ def resolve_live(ctx: Ctx) -> None:
         )
     if ctx.live_has("perspective"):
         ctx.export("GE_DEV_PERSPECTIVE_HOST", live_url(ctx, "perspective"))
+    if ctx.live_has("did"):
+        ctx.export("GE_DEV_DID_HOST", live_url(ctx, "did"))
+        # The limit is shared with prod. Compose's default is sized for the stub.
+        ctx.export("GE_DEV_DID_TPS", ctx.get("GE_DEV_DID_TPS") or "5")
     if ctx.live_has("es"):
         ctx.export("GE_DEV_ES_URL", live_url(ctx, "es"))
 
@@ -195,6 +202,22 @@ def preflight_live(ctx: Ctx) -> None:
             die(f"live mysky api unreachable at {url}")
         else:
             die(f"live mysky api returned HTTP {code} from {url}/candidates/generators")
+    if ctx.live_has("did"):
+        # Describes the key's plan, and doesn't count against its limits.
+        url = ctx.get("GE_DEV_DID_HOST")
+        code = http.status(
+            f"{url}/api/v1/me",
+            headers={"Authorization": f"Bearer {ctx.get('GE_DID_API_KEY')}"},
+            timeout=15,
+        ).code
+        if code == "200":
+            print(f"devctl: live DiD OK ({url})")
+        elif code in ("401", "403"):
+            die(f"live DiD rejected GE_DID_API_KEY (HTTP {code})")
+        elif code == "000":
+            die(f"live DiD unreachable at {url}")
+        else:
+            die(f"live DiD returned HTTP {code} from {url}/api/v1/me")
     # Perspective isn't probed: every call costs quota, and a bad key surfaces
     # immediately as a failed feed rather than something subtle.
 

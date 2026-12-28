@@ -148,7 +148,7 @@ Everything above works without being a member of the GitHub org — the fixture
 and model releases are public, and nothing in the environment reaches a
 deployed Green Earth system. A few things are intentionally out of reach:
 
-- **Live services** (`--live es|inference|perspective`) point at deployed
+- **Live services** (`--live es|inference|perspective|did`) point at deployed
   infrastructure and need keys that aren't published.
 - **Publishing fixtures or models** (`fixtures/publish_fixture.sh`,
   `models/publish_models.sh`) needs org and GCP access — see

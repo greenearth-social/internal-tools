@@ -79,6 +79,8 @@ def test_live_mysky_url_override(tmp_path):
             "GE_DEV_PERSPECTIVE_HOST",
             "https://commentanalyzer.googleapis.com",
         ),
+        ("did", "stage", "GE_DEV_DID_HOST", "https://models.dignityindifference.org"),
+        ("did", "stage", "GE_DEV_DID_TPS", "5"),
         ("es", "prod", "GE_DEV_ES_URL", "https://host.docker.internal:9200"),
     ],
 )

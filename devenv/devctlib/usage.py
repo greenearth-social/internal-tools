@@ -22,7 +22,7 @@ Run the stack:
   up               start the stack (ES + Firebase emulators + inference + api,
                    and the BridgEU services when bridg-eu is checked out)
                      --live <svc>[,<svc>...]          use deployed services
-                       (es, inference, perspective; mysky for bridgeu-api)
+                       (es, inference, perspective, did; mysky for bridgeu-api)
                      --live-env stage|prod            which deployment (default stage)
                      --with-ingest                    also ingest live posts+likes
                        (--with-megastream / --with-jetstream for one half)
@@ -96,7 +96,7 @@ Fixtures & models
 
 Configuration (devenv.local.env, gitignored — see devenv.local.env.example)
   Live-service keys:   GE_DEV_ES_API_KEY, GE_DEV_INFERENCE_API_KEY,
-                       GE_PERSPECTIVE_API_KEY
+                       GE_PERSPECTIVE_API_KEY, GE_DID_API_KEY
   Stick a live choice: GE_DEV_LIVE, GE_DEV_LIVE_ENV (else a bare 'up' is all-local)
   Serve on bsky:       NGROK_AUTHTOKEN, GE_DEV_BSKY_HANDLE, GE_BSKY_APP_PASSWORD,
                        GE_DEV_NGROK_DOMAIN (bsky up/down)

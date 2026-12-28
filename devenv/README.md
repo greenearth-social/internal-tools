@@ -527,11 +527,12 @@ indexes grow for as long as it runs; `devctl nuke` resets everything.
 
 ## Live services
 
-Three dependencies can be pointed at deployed instances instead of the local
+Several dependencies can be pointed at deployed instances instead of the local
 ones, individually, for when a local stand-in can't reproduce what you're
 chasing:
 
 ```bash
+./devctl up --live did                      # real Dignity in Difference (DiD) scoring
 ./devctl up --live perspective              # real Perspective API
 ./devctl up --live inference                # deployed inference-service
 ./devctl up --live es,inference             # several at once
@@ -547,7 +548,8 @@ you don't have to. Each service needs its key in `devenv.local.env`
 | --- | --- | --- |
 | `es` | `GE_DEV_ES_API_KEY` | must be read-only; this is enforced |
 | `inference` | `GE_DEV_INFERENCE_API_KEY` | |
-| `perspective` | `GE_PERSPECTIVE_API_KEY` | real quota, be careful |
+| `did` | `GE_DID_API_KEY` | limit shared with prod, so ingest is held to 5 texts/s (`GE_DEV_DID_TPS`) |
+| `perspective` | `GE_PERSPECTIVE_API_KEY` | real quota, be careful; shuts down on 2026-12-31 |
 | `mysky` | `GE_DEV_MYSKY_API_KEY` | for `bridgeu-api`, see [BridgEU](#bridgeu); prod only unless `GE_DEV_BRIDGEU_MYSKY_API_URL` is set |
 
 `devctl up` checks each one is reachable and the key works before starting
@@ -1193,7 +1195,7 @@ pipenv run pytest devenv          # devctl's tests and the rest of devenv's
 | Functions emulator | `127.0.0.1:5001` | |
 | Firebase Emulator UI | `http://127.0.0.1:4000` | browse Firestore data, auth users, function logs |
 | inference | internal only | real inference-service over the trained towers |
-| perspective-stub | internal only | stands in for Google's Perspective API |
+| perspective-stub | internal only | stands in for Google's Perspective API and for Dignity in Difference (DiD) |
 | megastream-ingest | internal only | `--with-ingest`; live posts from the archives |
 | jetstream-ingest | internal only | `--with-ingest`; live likes from the public firehose |
 | bridgeu-api | `http://127.0.0.1:8400` | only with bridg-eu checked out; see [BridgEU](#bridgeu) |
@@ -1222,11 +1224,12 @@ instance name, same as passing `--name`), `GE_DEV_API_RELOAD=1` /
 - **The model release is a hard dependency.** `devctl setup` needs to reach
   GitHub Releases to download it; there's no offline fallback any more now that
   the stub is gone. Once fetched, everything runs offline.
-- **Perspective is stubbed.** The `perspective` ranker (used by `your-feed`)
-  calls Google's Perspective API and hard-fails without a key, so
-  `perspective-stub` answers it locally with deterministic hash-derived
-  scores — stable per post, but not content analysis. Use
-  `devctl up --live perspective` to score against the real API.
+- **Conversation-quality scoring is stubbed.** Ingest scores posts with
+  Google's Perspective API and Dignity in Difference (DiD), and the
+  `perspective` ranker (used by `your-feed`) scores any that are left with DiD.
+  `perspective-stub` answers for both with deterministic hash-derived scores —
+  stable per post, but not content analysis. Use `devctl up --live did` or
+  `--live perspective` to score against the real services.
 - **UX posts are real Bluesky posts, not fixture data.** The api injects a
   SETTINGS pin, a survey post and a logged-out explainer into feeds; they live
   on `notify.mysky.social`, not in any index (prod's included). The api
