@@ -201,3 +201,34 @@ def test_bsky_up_on_a_sharing_instance_keeps_the_api_on_the_owners_cluster(sessi
     recreate = next(c for c in fake(session).calls if c.line.endswith("--force-recreate api"))
     assert recreate.env["GE_DEV_ES_API_KEY"] == "owner-key"
     assert recreate.env["GE_DEV_ES_URL"] == "http://host.docker.internal:9201"
+
+
+def test_cached_and_explicit_session_keys(session):
+    keys = bsky.oauth_dir(session)
+    bsky.export_oauth_env(session)
+    initial = session.get(bsky.SESSION_KEY)
+    assert len(initial) == 64
+    assert (keys / "session-key").read_text().strip() == initial
+    assert (keys / "kid").read_text() == "kid-value"
+    session.env.pop(bsky.SESSION_KEY)
+    bsky.export_oauth_env(session)
+    assert session.get(bsky.SESSION_KEY) == initial
+    session.env[bsky.SESSION_KEY] = "ab" * 32
+    bsky.export_oauth_env(session)
+    assert session.get(bsky.SESSION_KEY) == "ab" * 32
+    assert (keys / "session-key").read_text().strip() == initial
+
+
+@pytest.mark.parametrize("loaded", ["", "cd" * 32, "ab" * 32])
+def test_firebase_session_key_reuse(tmp_path, loaded):
+    import hashlib
+
+    def respond(argv):
+        if "ps" in argv:
+            return "firebase"
+        if "printenv" in argv:
+            return "origin" if argv[-1] == "APP_ORIGIN" else "kid"
+        return hashlib.sha256(loaded.encode()).hexdigest()
+
+    ctx = make_ctx(tmp_path, env={bsky.SESSION_KEY: "ab" * 32}, runner=FakeRunner(respond))
+    assert bsky.firebase_has_env(ctx, "origin", "kid") == (loaded == "ab" * 32)
