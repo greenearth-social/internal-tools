@@ -1,10 +1,8 @@
 from unittest.mock import MagicMock, patch
 
 from github_utils import (
-    add_pr_to_project,
     create_runbook_pr,
     request_pr_reviewers,
-    set_project_item_status,
 )
 
 GITHUB_API = "https://api.github.com"
@@ -136,47 +134,3 @@ def test_request_pr_reviewers_no_op_on_empty_list():
     with patch("github_utils.httpx.post") as mock_post:
         request_pr_reviewers("ghp_token", 42, [])
     mock_post.assert_not_called()
-
-
-def test_add_pr_to_project_returns_item_id():
-    graphql_resp = _make_response(
-        {"data": {"addProjectV2ItemById": {"item": {"id": "PVTI_lADO_new"}}}}
-    )
-    with patch("github_utils.httpx.post", return_value=graphql_resp) as mock_post:
-        item_id = add_pr_to_project("ghp_token", "PVT_kwDO_proj", "PR_kwDO_abc")
-
-    assert item_id == "PVTI_lADO_new"
-    mock_post.assert_called_once()
-    body = mock_post.call_args[1]["json"]
-    assert "addProjectV2ItemById" in body["query"]
-    assert body["variables"] == {"projectId": "PVT_kwDO_proj", "contentId": "PR_kwDO_abc"}
-
-
-def test_add_pr_to_project_raises_on_graphql_errors():
-    graphql_resp = _make_response({"errors": [{"message": "Project not found"}], "data": None})
-    with patch("github_utils.httpx.post", return_value=graphql_resp):
-        try:
-            add_pr_to_project("ghp_token", "PVT_bad", "PR_bad")
-        except RuntimeError as e:
-            assert "GraphQL errors" in str(e)
-        else:
-            raise AssertionError("Expected RuntimeError")
-
-
-def test_set_project_item_status_sends_mutation():
-    graphql_resp = _make_response(
-        {"data": {"updateProjectV2ItemFieldValue": {"projectV2Item": {"id": "PVTI_lADO_new"}}}}
-    )
-    with patch("github_utils.httpx.post", return_value=graphql_resp) as mock_post:
-        set_project_item_status(
-            "ghp_token", "PVT_kwDO_proj", "PVTI_lADO_new", "PVTSSF_lADO_status", "260c4616"
-        )
-
-    body = mock_post.call_args[1]["json"]
-    assert "updateProjectV2ItemFieldValue" in body["query"]
-    assert body["variables"] == {
-        "projectId": "PVT_kwDO_proj",
-        "itemId": "PVTI_lADO_new",
-        "fieldId": "PVTSSF_lADO_status",
-        "optionId": "260c4616",
-    }

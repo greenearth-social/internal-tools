@@ -6,7 +6,7 @@ GE_GCP_REGION="${GE_GCP_REGION:-us-east1}"
 
 # The oncall bot is a single-instance internal tool. There is no stage
 # environment — secrets (`discord-oncall-*`, `oncall-github-token`) and the
-# Firestore project (`greenearth-prod`) are single-instance
+# Firestore project (`greenearth-471522`) are single-instance
 SERVICE_NAME="oncall-bot-prod"
 GIT_SHA=$(git rev-parse --short HEAD)
 
@@ -27,10 +27,7 @@ gcloud run deploy "${SERVICE_NAME}" \
   --set-env-vars "GE_GIT_SHA=${GIT_SHA},\
 GE_FIRESTORE_PROJECT_ID=${GE_GCP_PROJECT_ID},\
 GE_FIRESTORE_DATABASE_ID=(default),\
-GE_ONCALL_RUNBOOKS_BRANCH=main,\
-GE_ONCALL_RUNBOOK_PROJECT_ID=PVT_kwDODjFtiM4BFpwX,\
-GE_ONCALL_RUNBOOK_STATUS_FIELD_ID=PVTSSF_lADODjFtiM4BFpwXzg27V8w,\
-GE_ONCALL_RUNBOOK_STATUS_INREVIEW_OPTION_ID=260c4616" \
+GE_ONCALL_RUNBOOKS_BRANCH=main" \
   --update-secrets \
     "GE_DISCORD_APPLICATION_ID=discord-oncall-app-id:latest,\
 GE_DISCORD_PUBLIC_KEY=discord-oncall-public-key:latest,\

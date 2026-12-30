@@ -99,11 +99,13 @@ order the model would actually serve.
 For the browser version:
 
 1. Open http://127.0.0.1:3000
-2. Click **Sign in with Bluesky** — it signs you in as the seeded persona, no
-   credentials involved (an emulator-only shim; see the README's Firebase
-   section for how).
-3. The transparency UI reports on feeds the api has served you. Run
-   `./devctl feed` and reload the page to give it something to show.
+2. Enter a Bluesky handle and click **Continue with Bluesky**. It signs you in
+   as that account with no credentials involved (an emulator-only shim; see
+   [Signing in](../README.md#signing-in)). To be the seeded persona instead, whose
+   history the fixture has, open the link `./devctl login` prints.
+3. The transparency UI reports on feeds the api has served you. To give it
+   something to show, run `./devctl feed` for the persona, or
+   `./devctl feed your-feed --user <did>` for another account, and reload.
 
 ## 5. Daily use
 
@@ -136,8 +138,12 @@ Two things worth knowing on day one:
 
 ## Where to next
 
-- [README](../README.md) — how the environment actually works: fixtures,
-  models, seeding, live services, the Firebase/auth setup, multi-instance.
+- [README](../README.md) — how the environment actually works: seeding, live
+  services, the Firebase/auth setup, devctl itself.
+- [fixtures-and-models.md](fixtures-and-models.md) — the sample data and the models.
+- [instances.md](instances.md) — running more than one environment.
+- [bridgeu.md](bridgeu.md) — the BridgEU services.
+- [bluesky.md](bluesky.md) — using real Bluesky accounts with this environment.
 - [troubleshooting.md](troubleshooting.md) — symptoms and fixes.
 - [remote.md](remote.md) — running this on a machine that isn't your laptop.
 - [agents.md](agents.md) — using the environment as a coding-agent sandbox.

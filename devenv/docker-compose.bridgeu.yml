@@ -3,7 +3,7 @@
 # cover both halves without anything special.
 #
 # Mysky (everything in docker-compose.yml) runs on GCP; BridgEU runs on
-# Hetzner, and the only thing that crosses between the two is HTTP calls into
+# UpCloud Kubernetes, and the only thing that crosses between the two is HTTP calls into
 # the mysky api with an API key. This file reproduces that boundary with
 # networks rather than by convention: BridgEU services sit only on the
 # `bridgeu` network, and the one mysky service that also joins it is the api,

@@ -42,8 +42,7 @@ const derived = { ...config };
 
 const single = {};
 if (firestore.rules) single.rules = firestore.rules;
-// Indices haven't moved to the frontend repo yet (frontend#42 is in
-// progress); when they do, this picks them up with no change here.
+// The emulator runs queries whether or not a composite index exists for them.
 if (firestore.indexes) single.indexes = firestore.indexes;
 
 if (Object.keys(single).length > 0) {
@@ -61,5 +60,5 @@ writeFileSync(outPath, `${JSON.stringify(derived, null, 2)}\n`);
 console.log(`firebase: derived emulator config -> ${outPath}`);
 console.log(`firebase:   rules:   ${derived.firestore?.rules ?? "(none)"}`);
 console.log(
-  `firebase:   indexes: ${derived.firestore?.indexes ?? "(none — not yet moved from the api repo)"}`,
+  `firebase:   indexes: ${derived.firestore?.indexes ?? "(none)"}`,
 );

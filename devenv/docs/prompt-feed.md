@@ -16,20 +16,17 @@ prod search index, or from a local 131k-post sample if you prefer.
 | everything | Docker Desktop running, git, Python 3.13+, curl. Nothing else on your machine: every language toolchain runs inside containers. |
 | the prod index | `gcloud` (signed in, with `gke-gcloud-auth-plugin`), `kubectl`, and access to the prod cluster |
 
-## 2. Get the branches
+## 2. Update the repos
 
 All five repos sit side by side in one folder (`internal-tools`, `api`,
-`ingex`, `inference-service`, `frontend`). If `git switch` complains about
-local changes, `git stash` first.
+`ingex`, `inference-service`, `frontend`), all on `main`. If `git switch`
+complains about local changes, `git stash` first.
 
 ```bash
-git -C api            fetch && git -C api            switch 482-llm-qv-end-to-end    && git -C api pull
-git -C frontend       fetch && git -C frontend       switch llm-qv                   && git -C frontend pull
-git -C internal-tools fetch && git -C internal-tools switch devenv-anthropic-api-key && git -C internal-tools pull
-git -C ingex pull && git -C inference-service pull          # both on main
+for r in internal-tools api ingex inference-service frontend; do
+  git -C $r switch main && git -C $r pull
+done
 ```
-
-(`devenv-anthropic-api-key` is internal-tools PR #46. Once it merges, use main.)
 
 This guide assumes the devenv has already run on this machine. If it never
 has, do [onboarding](onboarding.md) first (20–30 min, mostly unattended).
@@ -86,10 +83,12 @@ otherwise. Nothing in this setup writes to prod: your prompt and settings are
 stored in the local stand-in.
 
 OPTIONAL alternative: **Local sample instead** (no cluster access needed, faster previews, but
-fewer posts and from early August):
+fewer posts and from early August). To go back from prod to local, first comment out
+`GE_DEV_ES_API_KEY` in `devenv.local.env`; otherwise the api uses the prod key on the local
+cluster (known bug, [#131](https://github.com/greenearth-social/internal-tools/issues/131)).
 
 ```bash
-./devctl up                # also how you go back from prod to local
+./devctl up
 ./devctl seed              # only if `up` warns the data is old (5–10 min)
 ./devctl restart api
 ```

@@ -5,7 +5,7 @@ import sqlite3
 import sys
 import zipfile
 
-import generate_sample as gs
+import fixture_set as fs
 import pytest
 import verify_fixture as vf
 
@@ -23,11 +23,11 @@ def _fixture(tmp_path, topics):
                 "at_uri": uri,
                 "did": "did:plc:a",
                 "created_at": created_at,
-                "raw_post": gs.build_raw_post(uri, "did:plc:a", "fixture post", created_at, None),
+                "raw_post": fs.build_raw_post(uri, "did:plc:a", "fixture post", created_at, None),
                 "inferences": json.dumps(inference),
             }
         )
-    gs.write_fixture_set(
+    fs.write_fixture_set(
         tmp_path,
         "prod-es",
         posts,

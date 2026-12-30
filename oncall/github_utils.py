@@ -4,7 +4,6 @@ import httpx
 from runbooks import policy_name_to_slug
 
 GITHUB_API = "https://api.github.com"
-GITHUB_GRAPHQL = "https://api.github.com/graphql"
 REPO = "greenearth-social/internal-tools"
 
 
@@ -19,8 +18,10 @@ def create_runbook_pr(token: str, policy_name: str, title: str, content: str) ->
     """Open a runbook PR against the internal-tools repo.
 
     Returns a dict with the PR's html_url, node_id, and number so callers
-    can chain reviewer requests and Projects v2 mutations off the same PR.
+    can chain reviewer requests off the same PR.
     """
+    # Known bug, internal-tools#133: if a step after creating the branch fails, the
+    # branch stays, and every retry for this policy fails because it already exists.
     slug = policy_name_to_slug(policy_name)
     branch = f"runbook/{slug}"
     file_path = f"oncall/runbooks/{slug}.md"
@@ -76,64 +77,3 @@ def request_pr_reviewers(token: str, pr_number: int, reviewers: list[str]) -> No
         json={"reviewers": reviewers},
     )
     resp.raise_for_status()
-
-
-_ADD_ITEM_MUTATION = """
-mutation($projectId: ID!, $contentId: ID!) {
-  addProjectV2ItemById(input: {projectId: $projectId, contentId: $contentId}) {
-    item { id }
-  }
-}
-"""
-
-_SET_STATUS_MUTATION = """
-mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
-  updateProjectV2ItemFieldValue(input: {
-    projectId: $projectId,
-    itemId: $itemId,
-    fieldId: $fieldId,
-    value: {singleSelectOptionId: $optionId}
-  }) {
-    projectV2Item { id }
-  }
-}
-"""
-
-
-def _graphql(token: str, query: str, variables: dict) -> dict:
-    resp = httpx.post(
-        GITHUB_GRAPHQL,
-        headers=_headers(token),
-        json={"query": query, "variables": variables},
-    )
-    resp.raise_for_status()
-    body = resp.json()
-    if "errors" in body:
-        raise RuntimeError(f"GraphQL errors: {body['errors']}")
-    return body["data"]
-
-
-def add_pr_to_project(token: str, project_id: str, pr_node_id: str) -> str:
-    """Add a PR to a Projects v2 board. Returns the new item's ID."""
-    data = _graphql(
-        token,
-        _ADD_ITEM_MUTATION,
-        {"projectId": project_id, "contentId": pr_node_id},
-    )
-    return data["addProjectV2ItemById"]["item"]["id"]
-
-
-def set_project_item_status(
-    token: str, project_id: str, item_id: str, field_id: str, option_id: str
-) -> None:
-    """Set the Status single-select field on a Projects v2 item."""
-    _graphql(
-        token,
-        _SET_STATUS_MUTATION,
-        {
-            "projectId": project_id,
-            "itemId": item_id,
-            "fieldId": field_id,
-            "optionId": option_id,
-        },
-    )

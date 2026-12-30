@@ -5,7 +5,7 @@ severity: warning
 
 ## Persistent Service Memory High (>90%)
 
-**Trigger:** Container memory utilization exceeds 90% sustained for 3 minutes on any persistent production service (`megastream-ingest-prod`, `jetstream-ingest-prod`, `greenearth-api-prod`, `inference-service-prod`).
+**Trigger:** Container memory utilization exceeds 90% sustained for 3 minutes on any persistent production service (`megastream-ingest-prod`, `jetstream-ingest-prod`, `greenearth-api-prod`, `engagement-prediction-inference-prod`).
 
 **Meaning:** A persistent service is approaching its memory limit. If unmitigated, Linux cgroups will OOM-kill the process (`Exit code 137`).
 
@@ -19,10 +19,10 @@ severity: warning
 
 **Mitigation:**
 1. If the service is under heavy backlog or legitimate load surge, scale memory up:
-   - `megastream-ingest-prod`: bump to `2Gi`
+   - `megastream-ingest-prod`: see [its own runbook](megastream-ingest-memory-high.md); it already has `4Gi`
    - `jetstream-ingest-prod`: bump to `1Gi`
    - `greenearth-api-prod`: bump to `4Gi`
-   - `inference-service-prod`: bump to `4Gi`
+   - `engagement-prediction-inference-prod`: bump to `4Gi`
    ```bash
    gcloud run services update <SERVICE_NAME> --memory=<LIMIT> --region=us-east1
    ```

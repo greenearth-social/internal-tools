@@ -4,7 +4,7 @@ In prod, likes arrive via jetstream_ingest from the live firehose; a static
 fixture can't be replayed through a websocket, so the seed pipeline writes
 like documents directly. Document identity matches prod exactly
 (_id = at_uri, routing = author_did — see BulkIndex in
-ingex/ingest/internal/common/elasticsearch.go).
+ingex/ingest/internal/common).
 
 Also applies per-post like counts from like_counts.jsonl.gz: megastream_ingest
 writes every post with like_count=0 (in prod, jetstream increments the field

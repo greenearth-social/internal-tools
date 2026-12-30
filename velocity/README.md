@@ -4,7 +4,7 @@ Pivotal-Tracker-style velocity tracking and backlog projection for GitHub
 Project [#2](https://github.com/orgs/greenearth-social/projects/2/views/3). See
 issue [#1](https://github.com/greenearth-social/internal-tools/issues/1).
 
-- `velocity/` — tested library. All computation lives here:
+- The modules in this directory — a tested library. All computation lives here:
   - `points.py` — point/type normalization (blank type → feature, bugs → 0
     points, unpointed → 2 points).
   - `velocity.py` — weekly completed points and the 3-week velocity average.
@@ -33,7 +33,7 @@ authenticated.
 ## Run the tests
 
 ```bash
-pipenv run pytest velocity
+pipenv run pytest
 ```
 
 Tests are co-located with the source (`*_test.py`) and run entirely on fixture

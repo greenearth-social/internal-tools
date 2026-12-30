@@ -90,7 +90,7 @@ services:
       # APP_ORIGIN derives the OAuth client_id and redirect_uri. Bluesky's
       # authorization server has to fetch the client metadata from it, so
       # working on real auth means pointing this (and the frontend's allowed
-      # hosts) at a public tunnel. See README, "Working on real Bluesky auth".
+      # hosts) at a public tunnel. See docs/bluesky.md.
       - APP_ORIGIN=${GE_DEV_APP_ORIGIN:-http://localhost:${GE_DEV_PORT_FRONTEND:-3000}}
       # Empty by default: the environment runs credential-free, and dev-auth
       # stands in for this flow. Set them in devenv.local.env to use the real
@@ -334,9 +334,10 @@ services:
       # environment. The compose environment is authoritative here.
       - PIPENV_DONT_LOAD_ENV=1
       # Both overridable so the api can read a deployed cluster instead of the
-      # local one — see "Running against real services" in the README. devctl
-      # fills GE_DEV_ES_API_KEY from the key es-init minted unless
-      # devenv.local.env already set one, so these two always move together.
+      # local one — see "Live services" in the README. devctl fills
+      # GE_DEV_ES_API_KEY from the key es-init minted unless devenv.local.env
+      # already set one. Known bug, internal-tools#131: with a live key set
+      # there, a bare `up` pairs it with the local URL.
       # (They have to live here rather than in env_file: an `environment` entry
       # always wins over env_file, so there's no way to make the file the
       # fallback.)
