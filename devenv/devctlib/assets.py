@@ -179,7 +179,7 @@ def fixtures_hint(ctx: Ctx) -> None:
         "  devctl fetch-fixture\n"
         "\n"
         "  # Or generate your own from real data (needs read-only prod ES,\n"
-        "  # port-forwarded — see README):\n"
+        "  # port-forwarded — see docs/runbooks.md):\n"
         f"  python3 {ctx.devenv}/fixtures/generate_sample.py --source prod-es\n"
         "\n"
         "  # Or without any credentials (uses ingex's checked-in sample files\n"

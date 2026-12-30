@@ -94,7 +94,7 @@ prod Elasticsearch access via kubectl (internal engineers only).
    This cuts a `fixture-<date>` release on `internal-tools` with the archive
    as an asset. `devctl fetch-fixture` always takes the newest `fixture-*`
    release, so publishing *is* shipping — there's no tag to bump. Identities
-   in the fixture are real (see the README); don't add pseudonymization back.
+   in the fixture are real (see [fixtures](fixtures-and-models.md#identities-in-the-fixture-are-real)); don't add pseudonymization back.
 
 5. Stale releases can be deleted from GitHub once nobody needs them; that's
    the point of releases over git history.

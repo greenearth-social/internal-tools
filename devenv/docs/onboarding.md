@@ -136,8 +136,12 @@ Two things worth knowing on day one:
 
 ## Where to next
 
-- [README](../README.md) — how the environment actually works: fixtures,
-  models, seeding, live services, the Firebase/auth setup, multi-instance.
+- [README](../README.md) — how the environment actually works: seeding, live
+  services, the Firebase/auth setup, devctl itself.
+- [fixtures-and-models.md](fixtures-and-models.md) — the sample data and the models.
+- [instances.md](instances.md) — running more than one environment.
+- [bridgeu.md](bridgeu.md) — the BridgEU services.
+- [bluesky.md](bluesky.md) — using real Bluesky accounts with this environment.
 - [troubleshooting.md](troubleshooting.md) — symptoms and fixes.
 - [remote.md](remote.md) — running this on a machine that isn't your laptop.
 - [agents.md](agents.md) — using the environment as a coding-agent sandbox.

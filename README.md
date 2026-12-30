@@ -16,12 +16,13 @@ cd devenv
 ./devctl feed          # render a ranked feed in the terminal
 ```
 
-- [`devenv/README.md`](devenv/README.md) — how it works: fixtures, models,
-  seeding, auth, live services, tunnels.
+- [`devenv/README.md`](devenv/README.md) — how it works: seeding, the
+  frontend and sign-in, live services, devctl.
 - [`devenv/docs/`](devenv/docs/) — task guides: `onboarding.md` (fresh-machine
   walkthrough), `troubleshooting.md`, `agents.md` (using it as a coding-agent
   sandbox), `remote.md` (running it on another host), `runbooks.md`
-  (regenerating fixtures/models).
+  (regenerating fixtures/models), `fixtures-and-models.md`, `instances.md`
+  (more than one environment), `bridgeu.md`, `bluesky.md` (real Bluesky accounts).
 
 ## [`velocity/`](velocity/README.md) — velocity & backlog projection
 

@@ -90,7 +90,7 @@ services:
       # APP_ORIGIN derives the OAuth client_id and redirect_uri. Bluesky's
       # authorization server has to fetch the client metadata from it, so
       # working on real auth means pointing this (and the frontend's allowed
-      # hosts) at a public tunnel. See README, "Working on real Bluesky auth".
+      # hosts) at a public tunnel. See docs/bluesky.md.
       - APP_ORIGIN=${GE_DEV_APP_ORIGIN:-http://localhost:${GE_DEV_PORT_FRONTEND:-3000}}
       # Empty by default: the environment runs credential-free, and dev-auth
       # stands in for this flow. Set them in devenv.local.env to use the real

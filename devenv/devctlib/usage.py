@@ -65,7 +65,7 @@ Serve on real Bluesky or Eurosky (opt-in; ngrok runs as a container — just an 
                    feed + sign-in links
   bsky down        delete those feed records and close the tunnel
   bsky status      show the active session's URL, sign-in note and feed links
-       (config: NGROK_AUTHTOKEN, GE_DEV_BSKY_HANDLE, GE_BSKY_APP_PASSWORD; see README)
+       (config: NGROK_AUTHTOKEN, GE_DEV_BSKY_HANDLE, GE_BSKY_APP_PASSWORD; see docs/bluesky.md)
   eurosky up       the same for BridgEU: tunnel bridgeu-api and publish its feeds
                    to your dev Eurosky account, to load in Skeets, mu or Bluesky
   eurosky down     delete those feed records and close the tunnel

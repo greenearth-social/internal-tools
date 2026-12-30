@@ -214,10 +214,12 @@ instance. The cluster has security enabled, so a bare
 
 ## Where to look next
 
-`internal-tools/devenv/README.md` covers how the environment works — fixtures,
-models, seeding and time rebasing, the Firebase/auth setup, live services and
-tunnels. `devenv/docs/` has the task guides: `troubleshooting.md` (symptoms →
-fixes), `onboarding.md` (fresh-machine walkthrough), `agents.md` (sandboxing,
-parallel instances), `remote.md` (the environment on another host),
-`runbooks.md` (regenerating fixtures/models). `devctl help` lists every
+`internal-tools/devenv/README.md` covers how the environment works — seeding and
+time rebasing, the Firebase/auth setup, live services, the Elasticsearch tunnel.
+`devenv/docs/` has the rest: `troubleshooting.md` (symptoms → fixes),
+`onboarding.md` (fresh-machine walkthrough), `agents.md` (sandboxing, parallel
+instances), `instances.md` (what named instances share), `fixtures-and-models.md`
+(the sample data and the models), `bridgeu.md` (the BridgEU services),
+`bluesky.md` (`devctl bsky` and real OAuth), `remote.md` (the environment on
+another host), `runbooks.md` (regenerating fixtures/models). `devctl help` lists every
 command.

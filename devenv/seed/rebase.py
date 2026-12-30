@@ -166,7 +166,7 @@ def main() -> None:
     if not manifest_path.exists():
         sys.exit(
             "FATAL: no fixtures found (fixtures/data/manifest.json missing). "
-            "Generate one with fixtures/generate_sample.py — see devenv/README.md."
+            "Generate one with fixtures/generate_sample.py — see docs/fixtures-and-models.md."
         )
     manifest = json.loads(manifest_path.read_text())
 
