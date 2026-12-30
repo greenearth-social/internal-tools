@@ -7,7 +7,7 @@ severity: warning
 
 **Trigger:** `run.googleapis.com/container/memory/utilizations` exceeds 0.90 (90%) for 3 minutes on Cloud Run service `megastream-ingest-prod`.
 
-**Meaning:** The `megastream-ingest` process is approaching its 1Gi container memory ceiling. If memory continues to grow, Cloud Run / Linux cgroups will OOM-kill the container (`Exit code 137`), causing data ingestion to lag or stall.
+**Meaning:** The `megastream-ingest` process is approaching its container memory ceiling (4Gi, set by `ingest/scripts/deploy.sh` in ingex). If memory continues to grow, Cloud Run / Linux cgroups will OOM-kill the container (`Exit code 137`), causing data ingestion to lag or stall.
 
 **Likely cause:**
 - Memory leak in batch processing, decompression, or Elasticsearch bulk indexing
@@ -19,7 +19,7 @@ severity: warning
    - Review "Memory utilization" and "Container instance count".
 2. Inspect logs in Log Explorer:
    - Filter: `resource.type="cloud_run_revision" AND resource.labels.service_name="megastream-ingest-prod"`
-   - Check if OOM messages appear: `"Memory limit of 1024 MiB exceeded with ... MiB used"`
+   - Check if OOM messages appear: `"Memory limit of ... MiB exceeded with ... MiB used"`
    - Check if any panics or unhandled error loops are logged.
 3. Check S3 bucket key sizes:
    - Check recent files in `s3://graze-mega-02/mega/` to see if individual `.db.zip` archives are abnormally large.
@@ -27,9 +27,9 @@ severity: warning
    - Compare `GE_GIT_SHA` on the active revision against `main` commits to see if new changes to `ingex/ingest/cmd/megastream_ingest` were recently deployed.
 
 **Mitigation:**
-1. **Temporary headroom increase:** If the container is nearing 1Gi under high backlog load, temporarily bump memory to 2Gi:
+1. **Temporary headroom increase:** If the container is nearing 4Gi under high backlog load, temporarily bump memory to 8Gi. That needs a second CPU, and `GOMEMLIMIT` has to grow with it (80% of the limit), or Go's garbage collector keeps working against the old limit:
    ```bash
-   gcloud run services update megastream-ingest-prod --memory=2Gi --region=us-east1
+   gcloud run services update megastream-ingest-prod --cpu=2 --memory=8Gi --update-env-vars=GOMEMLIMIT=6553MiB --region=us-east1
    ```
 2. **Restart instance:** If memory steadily climbs due to a leak, trigger a fresh container instance by updating revision traffic:
    ```bash

@@ -19,7 +19,7 @@ severity: warning
 
 **Mitigation:**
 1. If the service is under heavy backlog or legitimate load surge, scale memory up:
-   - `megastream-ingest-prod`: bump to `2Gi`
+   - `megastream-ingest-prod`: see [its own runbook](megastream-ingest-memory-high.md); it already has `4Gi`
    - `jetstream-ingest-prod`: bump to `1Gi`
    - `greenearth-api-prod`: bump to `4Gi`
    - `engagement-prediction-inference-prod`: bump to `4Gi`
