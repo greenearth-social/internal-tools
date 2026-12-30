@@ -125,10 +125,6 @@ environment already in place:
 ./devctl es /posts/_count
 ```
 
-This is the point of having one wrapper: a coding agent's sandbox can allow
-`devctl` and get all of the above, rather than being granted `docker`,
-`pipenv`, `npm` and `go` separately.
-
 ### Pointing a coding agent at this
 
 This is the point of having one wrapper: a sandbox that allows `devctl` gets
@@ -411,8 +407,9 @@ Two adaptations are made at startup, both in `firebase/`:
 
 Firestore rules are genuinely enforced here (an unauthenticated read gets a
 403), unlike the bare emulator this replaced, which allowed everything.
-Indices are **not** applied: they haven't moved out of the api repo yet, so a
-query needing a composite index can still pass locally and fail deployed.
+The composite indexes come from `frontend/firestore.indexes.json`, but the
+emulator doesn't enforce them, so a query that needs one can still pass locally
+and fail deployed.
 
 ### Signing in
 
@@ -475,9 +472,9 @@ Two things make that work, both of which are otherwise dead ends locally:
   The api refuses to start with `GE_DEV_SESSION_SECRET` set in a deployed
   environment.
 - **The UI reports on every feed you've loaded**, so generate whichever one
-  you're working on. Every feed runs here, `your-feed` included — the
-  Perspective API and the ML rankers are both served by local stubs (see
-  below).
+  you're working on. Every feed runs here, `your-feed` included: the rankers
+  are the real inference-service, and the content scores come from a local stub
+  (see [Current limitations](#current-limitations-by-milestone)).
 
 Snapshots are only kept for 15 minutes, so an untouched tab goes empty again;
 run `devctl feed` and reload.
@@ -522,7 +519,7 @@ pipenv run pytest devenv          # devctl's tests and the rest of devenv's
 | --- | --- | --- |
 | api | `http://127.0.0.1:8300` | first start runs `pipenv install` into a cached volume — watch `devctl logs -t api` |
 | Elasticsearch | `http://127.0.0.1:9201` | user `elastic` / `ge-dev-elastic`, or the minted keys |
-| frontend | `http://127.0.0.1:3000` | Vite dev server; first start runs `npm install` |
+| frontend | `http://127.0.0.1:3000` | Vite dev server; first start runs `npm ci` |
 | Firestore emulator | `127.0.0.1:8080` | project `greenearth-471522` |
 | Firebase Auth emulator | `127.0.0.1:9099` | |
 | Functions emulator | `127.0.0.1:5001` | |

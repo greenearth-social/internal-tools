@@ -78,7 +78,10 @@ tunnel but leaves the feed records on your account, now resolving to nothing, so
 the session file under `.runtime/` is kept rather than cleaned up with the stack
 — it's the only record of what was published. Both `down` and `nuke` say so, and
 `bsky status` distinguishes a session that's serving from one that's only still
-owed a `bsky down`.
+owed a `bsky down`. (Known bug,
+[internal-tools#129](https://github.com/greenearth-social/internal-tools/issues/129):
+`down` and `nuke` currently leave the tunnel running. Run `devctl bsky down`
+first.)
 
 **Security.** The tunnel is public while up. Don't leave a session running —
 `devctl bsky down` (or `devctl bsky status` to check) — and treat the exposure

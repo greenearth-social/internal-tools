@@ -6,7 +6,7 @@ GE_GCP_REGION="${GE_GCP_REGION:-us-east1}"
 
 # The oncall bot is a single-instance internal tool. There is no stage
 # environment — secrets (`discord-oncall-*`, `oncall-github-token`) and the
-# Firestore project (`greenearth-prod`) are single-instance
+# Firestore project (`greenearth-471522`) are single-instance
 SERVICE_NAME="oncall-bot-prod"
 GIT_SHA=$(git rev-parse --short HEAD)
 

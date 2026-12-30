@@ -31,7 +31,7 @@ complete ATProto archives exist elsewhere already.
 
 A fixture's like graph is sampled from whoever was most active on Bluesky
 during the captured window, which is never us — so signing into the frontend
-as *yourself* (real Bluesky auth, via `devctl tunnel`) used to land on a user
+as *yourself* (real Bluesky auth, via `devctl bsky up`) used to land on a user
 the fixture had never heard of, and the feed came back empty.
 
 The team's own accounts are listed in the api repo, in
@@ -118,8 +118,8 @@ The sidecar is included automatically when the fixture directory is published
 and fetched through the existing archive. Fetching replaces `fixtures/data/`,
 so local scores are replaced by the downloaded bundle too.
 
-With `bridg-eu` checked out, `./devctl seed` loads these scores into the local
-Postgres database. It shifts `created_at` by the same delta as the
+With `bridg-eu` checked out and a fixture that has no graph, `./devctl seed`
+loads these scores into the local Postgres database. It shifts `created_at` by the same delta as the
 Elasticsearch posts, leaving URIs and scores unchanged.
 
 ## Models

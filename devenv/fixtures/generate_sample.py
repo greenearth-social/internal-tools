@@ -13,7 +13,7 @@ Produces, in fixtures/data/:
 
 Two source modes:
 
---source prod-es (default)
+--source prod-es (default; source_prod_es.py)
     Samples a contiguous window from a real Elasticsearch cluster (read-only
     key is enough). Requires GE_ELASTICSEARCH_URL / GE_ELASTICSEARCH_API_KEY;
     for prod, port-forward first (see api/.claude/skills/verify).
@@ -36,7 +36,7 @@ Two source modes:
     - only posts with MiniLM embeddings (post_similarity / two_tower need
       them), keeping the popularity head and the long tail alike.
 
---source megastream-files
+--source megastream-files (source_megastream.py)
     Builds the fixture from existing megastream .db.zip files (default: the
     checked-in samples in ingex/ingest/test_data/megastream) and synthesizes
     a like graph over them with Zipf-flavored popularity. No credentials or

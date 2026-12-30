@@ -30,7 +30,7 @@ to serve, which is why nothing errors. Three causes, in likelihood order:
 Two feeds can be legitimately empty on healthy data: `network-likes` needs
 the persona's followed accounts to have liked something inside the sampled
 window, which is rare in any sample; and any feed can go empty for a persona
-whose DID isn't real (pre-2026 pseudonymized fixtures). The api's logs say
+whose DID isn't real (fixtures from before 2026-07-23 used invented ones). The api's logs say
 which ("No liked posts found for followed users of ...").
 
 ### ...but only when I sign in as myself

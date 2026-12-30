@@ -111,7 +111,8 @@ apply, `--json` for the raw skeleton).
 account in `GE_DEV_EUROSKY_HANDLE`, to load in Skeets, mu or the Bluesky app.
 `devctl eurosky down` deletes those records and closes the tunnel. It publishes
 to a real account and opens a public tunnel, so only run it when the user asks,
-and tear it down when done. It shares the tunnel with `devctl bsky`, so only
+and tear it down with `devctl eurosky down` when done: `devctl down` and `nuke`
+leave the tunnel running (internal-tools#129). It shares the tunnel with `devctl bsky`, so only
 one of the two runs at a time; while it's up, `devctl feed --bridgeu` is off.
 
 `devctl up --live mysky --live-env prod` points it at the prod api instead,
@@ -205,8 +206,8 @@ instance. The cluster has security enabled, so a bare
   wrong. `status`, `feed` and `doctor` warn when this is the case; the fix is
   `devctl seed`, not debugging your change.
 - **A changed model or fixture needs a re-seed.** Post embeddings are stamped
-  with the post tower's ID and the ranker filters on it; a mismatch shows up as
-  a thin feed rather than a failure.
+  with the post tower's ID and the api's `two_tower` generator filters on it; a
+  mismatch shows up as a thin feed rather than a failure.
 - **`devctl seed` wipes and reloads.** It is not additive.
 - **Live services are opt-in.** `devctl up --live inference,es,perspective`
   points individual backends at deployed ones; without the flag everything is

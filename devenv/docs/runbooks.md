@@ -129,8 +129,8 @@ Needs: `gcloud` with read access to the prod model bucket.
    towers have to agree.
 
 5. **Tell everyone to re-seed.** Post embeddings are stamped with the post
-   tower's ID and the ranker filters on it; environments seeded under the
-   old models serve thin feeds until they re-seed. `devctl` refuses `up`
+   tower's ID and the api's `two_tower` generator filters on it; environments
+   seeded under the old models serve thin feeds until they re-seed. `devctl` refuses `up`
    and `seed` outright if the new bundle's content encoder disagrees with
    the fixture's — if it does, publish a new fixture too (its embeddings
    come from the ingest path, so regenerate after the model release exists).

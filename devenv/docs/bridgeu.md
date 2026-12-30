@@ -1,7 +1,7 @@
 # BridgEU
 
 BridgEU is a separate product with its own repo (`eurosky-social/bridg-eu`,
-private) and its own infrastructure: mysky runs on GCP, BridgEU on Hetzner.
+private) and its own infrastructure: mysky runs on GCP, BridgEU on UpCloud Kubernetes.
 The two talk only through the mysky api, over HTTP with an API key. The dev
 environment keeps that boundary instead of flattening it:
 
@@ -199,4 +199,4 @@ GE_DEV_EUROSKY_APP_PASSWORD=xxxx-xxxx-xxxx-xxxx
 - **Use a dev account of its own**, not `GE_DEV_BSKY_HANDLE`. `bsky down` deletes every feed record on its account, so a shared one would lose BridgEU's records too. Any PDS works, since the publish script finds the account's PDS from its DID document, but an account on `eurosky.social` is the closest to production.
 - **During a session bridgeu-api is the tunnel's feed generator:** `BRIDGEU_HOSTNAME` is the tunnel host, `BRIDGEU_PUBLISHER_DID` is your dev account, and the dev session is off (bridg-eu refuses it on a public hostname). So `devctl feed --bridgeu` doesn't work; load the feed in a real client instead. Signed in as any account, the AppView sends that account's JWT, bridg-eu verifies it, and the local mysky api builds the slate from the seeded sample, which is real Bluesky posts that hydrate normally. `devctl restart bridgeu-api` after an edit keeps the session.
 - **One session at a time.** `bsky` and `eurosky` share the tunnel and its gateway (which joins the `bridgeu` network for this), so each refuses to start while the other's session exists.
-- **A session outlives the containers**, as with `bsky`. `devctl down` closes the tunnel and returns bridgeu-api to local, but the records stay on your account until `devctl eurosky down`; `down`, `nuke` and `eurosky status` say so. A free ngrok URL doesn't survive the restart, so end the session and start a new one rather than resuming.
+- **A session outlives the containers**, as with `bsky`. `devctl down` closes the tunnel and returns bridgeu-api to local, but the records stay on your account until `devctl eurosky down`; `down`, `nuke` and `eurosky status` say so. A free ngrok URL doesn't survive the restart, so end the session and start a new one rather than resuming. (Known bug, [internal-tools#129](https://github.com/greenearth-social/internal-tools/issues/129): `down` and `nuke` currently leave the tunnel running. Run `devctl eurosky down` first.)
