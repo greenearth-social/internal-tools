@@ -64,7 +64,7 @@ _SINGLE_SERVICE_POLICIES = {
 @asynccontextmanager
 async def lifespan(application):
     # Explicit project + database. Local dev routes to the emulator via
-    # GE_FIRESTORE_EMULATOR_HOST regardless of either value.
+    # FIRESTORE_EMULATOR_HOST (read by the client library) regardless of either value.
     application.state.db = fs.Client(
         project=os.environ["GE_FIRESTORE_PROJECT_ID"],
         database=os.environ["GE_FIRESTORE_DATABASE_ID"],
